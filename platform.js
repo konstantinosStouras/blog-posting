@@ -166,6 +166,28 @@ function briefContent(html, blog) {
   const heading = body.firstElementChild;
   const title = heading?.matches('h1, h2') ? heading.textContent : 'The brief';
   if (heading?.matches('h1, h2')) heading.remove();
+  if (blog.id === 'oim-blog') {
+    const themes = new Set((blog.categories || []).map(category => category.name));
+    for (const title of body.querySelectorAll('h3')) {
+      const intro = title.nextElementSibling;
+      if (!themes.has(title.textContent.trim()) || !intro?.matches('p')) continue;
+      const details = document.createElement('details');
+      details.className = 'brief-theme';
+      const summary = document.createElement('summary');
+      const name = document.createElement('strong');
+      name.textContent = title.textContent;
+      const description = document.createElement('span');
+      description.textContent = intro.textContent;
+      summary.append(name, description);
+      details.append(summary);
+      title.before(details);
+      title.remove();
+      intro.remove();
+      while (details.nextElementSibling && !details.nextElementSibling.matches('h1,h2,h3')) {
+        details.append(details.nextElementSibling);
+      }
+    }
+  }
   return {title, html: body.innerHTML, range};
 }
 export async function briefPage(id) {
