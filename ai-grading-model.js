@@ -80,17 +80,37 @@ export function postVars({post = {}, blog = {}, module = {}, categoryName = ''})
     title: post.title || '', subtitle: post.excerpt || '', organisation: post.organisation || 'not stated', category: categoryName || post.category || 'not stated', tags: (post.tags || []).join(', ') || 'none', words: post.wordCount ?? '', penName: post.authorName || ''};
 }
 
+// Apply the current OIM brief even when an instructor has saved older shared prompts.
+export function gradingSystem(persona, vars, blog, module, task) {
+  const base = fill(persona, vars);
+  if (blog?.id !== 'oim-blog' && module?.code !== 'BMGT41040') return base;
+  const scope = {
+    review: 'Assess the post and cite case-specific strengths and improvements.',
+    polish: 'Edit the instructor�s wording only. Preserve the judgement and evidence. Do not add findings or a grade.',
+    synthesis: 'Reconcile the reviews against the brief. Discount comments based on obsolete requirements. Distinguish peer observations from evidence you can inspect.',
+    reviewer: 'Assess the quality of the reviewer�s evidence, reasoning and actionable feedback on each assigned post. Do not grade the reviewer as if they wrote the post or require each review to cover all five criteria.'
+  };
+  return `${base}
+
+BMGT41040 MBA assessment. The current OIM brief below governs assessment where generic or older instructions differ. ${scope[task]}
+Assess the evidence of an operational change in one existing organization under one megatrend; distinguish one initiative�s announcement, implementation and observed impact; examine the application of a module technique, its assumptions, result and implications; connect that result to a next-two-year action, a plausible alternative, its trade-off and evidence for years three to ten; and weigh consequences for two stakeholder groups and their bearing on the author�s judgement.
+The expanded megatrend descriptions illustrate possible cases. Students choose their own example, headings, emphasis and closing. Do not require discussion questions, equal section lengths, a specific technique, a named journal or replies to classmates. Use the brief�s word-count exclusions. Publishing completes submission. Do not award or deduct marks for sending a link, a Brightspace template, drafting time or number of sessions. Apply no invented weights or penalties. Evaluate substantiation and specificity without inferring AI authorship from writing style.
+
+Current student brief:
+${vars.brief}`;
+}
+
 // The messages for one review. The JSON format rule is fixed by the code so an
 // edited instruction text cannot break the parsing of the reply.
 export function buildReview({grader = DEFAULT_GRADER, post, blog, module, categoryName = ''}) {
   const vars = postVars({post, blog, module, categoryName}), text = htmlToText(post.body || '');
   if (text.length < 200) throw Error('This post is too short to review (under 200 characters of text).');
-  return {system: fill(grader.persona || DEFAULT_GRADER.persona, vars), user: `${fill(grader.instructions || DEFAULT_GRADER.instructions, vars)}\n\n${FORMAT_RULE}\n\nBlog post:\n"""\n${text}\n"""`, schema: REVIEW_SCHEMA, text};
+  return {system: gradingSystem(grader.persona || DEFAULT_GRADER.persona, vars, blog, module, 'review'), user: `${fill(grader.instructions || DEFAULT_GRADER.instructions, vars)}\n\n${FORMAT_RULE}\n\nBlog post:\n"""\n${text}\n"""`, schema: REVIEW_SCHEMA, text};
 }
 export function buildPolish({grader = DEFAULT_GRADER, draft, post, blog, module, categoryName = ''}) {
   const vars = postVars({post, blog, module, categoryName});
   if (!draft || draft.trim().length < 20) throw Error('Write at least a sentence of feedback to polish.');
-  return {system: fill(grader.persona || DEFAULT_GRADER.persona, vars), user: `${fill(grader.polish || DEFAULT_GRADER.polish, vars)}\n\nThe post is titled "${vars.title}" (${vars.organisation}; ${vars.category}).\n\nHere is my original feedback:\n"""\n${draft.trim()}\n"""`};
+  return {system: gradingSystem(grader.persona || DEFAULT_GRADER.persona, vars, blog, module, 'polish'), user: `${fill(grader.polish || DEFAULT_GRADER.polish, vars)}\n\nThe post is titled "${vars.title}" (${vars.organisation}; ${vars.category}).\n\nHere is my original feedback:\n"""\n${draft.trim()}\n"""`};
 }
 
 // Replies are JSON, sometimes wrapped in prose or a code fence. Anything else

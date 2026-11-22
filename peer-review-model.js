@@ -13,7 +13,7 @@ import {deadlineAt, deadlineInput} from './deadlines.js';
 // nobody gets the same post twice (the offsets are distinct), every post receives exactly
 // PER_STUDENT reviews and every reviewer gives exactly PER_STUDENT. The spreadsheet's
 // "uniques = 5" column is verifyAssignments(), run on every row.
-import {htmlToText, fill, clampGrade} from './ai-grading-model.js';
+import {htmlToText, fill, clampGrade, gradingSystem} from './ai-grading-model.js';
 import {academicYearOf} from './util.js';
 
 export const PER_STUDENT = 4;
@@ -331,7 +331,7 @@ export function buildSynthesis({prompts = DEFAULT_PEER_PROMPTS, persona = '', ro
   const ai = row.aiFeedback ? `\n\nMy own AI review (grade ${fmt(row.aiGrade)}/10):\n"""\n${row.aiFeedback}\n"""` : '';
   const text = includePost ? htmlToText(post.body || '') : '';
   const user = `${fill(prompts.synthesis || DEFAULT_PEER_PROMPTS.synthesis, vars)}\n\nReply with a single JSON object and nothing else: {"grade": <number 0-10>, "summary": "<one or two sentences>", "feedback": "<one paragraph>"}.\n\nPeer reviews:\n"""\n${peers}\n"""${ai}${text ? `\n\nThe blog post, titled "${vars.title}":\n"""\n${text}\n"""` : ''}`;
-  return {system: fill(persona, vars), user, schema: SYNTHESIS_SCHEMA};
+  return {system: gradingSystem(persona, vars, blog, module, 'synthesis'), user, schema: SYNTHESIS_SCHEMA};
 }
 export function buildReviewerAssessment({prompts = DEFAULT_PEER_PROMPTS, persona = '', row, blog = {}, module = {}, postText = () => ''}) {
   const done = row.items.filter(r => r.grade != null);
@@ -339,7 +339,7 @@ export function buildReviewerAssessment({prompts = DEFAULT_PEER_PROMPTS, persona
   const vars = {brief: htmlToText(blog.brief || ''), blogTitle: blog.title || '', module: [module.code, module.title].filter(Boolean).join(' '), academicYear: module.academicYear || '', count: done.length, mean: fmt(row.meanGiven), adjustedMean: '', title: '', penName: row.penName};
   const body = done.map((r, i) => { const t = postText(r.post); return `Review ${i + 1} of the post "${r.post.title || r.postId}" (rating given: ${r.grade}/10):\n"""\n${r.assessment}\n"""${t ? `\nThe post reviewed, abridged:\n"""\n${t.slice(0, 2500)}\n"""` : ''}`; }).join('\n\n');
   const user = `${fill(prompts.reviewer || DEFAULT_PEER_PROMPTS.reviewer, vars)}\n\nReply with a single JSON object and nothing else: {"score": <number 0-10>, "feedback": "<one paragraph>", "perReview": [{"score": <number 0-10>, "note": "<a few words>"}, …]}.\n\nThe student's reviews:\n\n${body}`;
-  return {system: fill(persona, vars), user, schema: REVIEWER_SCHEMA};
+  return {system: gradingSystem(persona, vars, blog, module, 'reviewer'), user, schema: REVIEWER_SCHEMA};
 }
 function jsonIn(text) {
   const raw = String(text || '').trim();
