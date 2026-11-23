@@ -100,8 +100,14 @@ function onClick(e) {
 }
 // Links are written as app routes; on a mounted site they get the prefix as they appear.
 function mountLinks() {
-  if (!ROOT) return;
-  const fix = a => { const h = a.getAttribute('href') || ''; if (h.startsWith('/') && !h.startsWith('//') && h !== ROOT && !h.startsWith(ROOT + '/') && !h.startsWith(ROOT + '?')) a.setAttribute('href', ROOT + h); };
+  const fix = a => {
+    const h = a.getAttribute('href') || '';
+    if (ROOT && h.startsWith('/') && !h.startsWith('//') && h !== ROOT && !h.startsWith(ROOT + '/') && !h.startsWith(ROOT + '?')) a.setAttribute('href', ROOT + h);
+    if (route().split('?')[0] === '/oim-blog/brief' && h && !h.startsWith('#') && !a.isContentEditable) {
+      a.target = '_blank';
+      a.relList.add('noopener');
+    }
+  };
   const scan = n => { if (n.nodeType !== 1) return; if (n.matches('a[href]')) fix(n); n.querySelectorAll('a[href]').forEach(fix); };
   new MutationObserver(ms => { for (const m of ms) { if (m.type === 'attributes') fix(m.target); else m.addedNodes.forEach(scan); } }).observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['href']});
   scan(document.documentElement);
