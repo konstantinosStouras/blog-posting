@@ -103,7 +103,7 @@ function mountLinks() {
   const fix = a => {
     const h = a.getAttribute('href') || '';
     if (ROOT && h.startsWith('/') && !h.startsWith('//') && h !== ROOT && !h.startsWith(ROOT + '/') && !h.startsWith(ROOT + '?')) a.setAttribute('href', ROOT + h);
-    if (route().split('?')[0] === '/oim-blog/brief' && h && !h.startsWith('#') && !a.isContentEditable) {
+    if (h && !a.target && !a.hasAttribute('download') && !a.isContentEditable) {
       a.target = '_blank';
       a.relList.add('noopener');
     }

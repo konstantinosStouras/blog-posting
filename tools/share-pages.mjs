@@ -42,6 +42,7 @@ export function render(path, {title = '', description = '', blog} = {}) {
   return `<!doctype html>
 <html lang="en">
 <head>
+<base target="_blank">
 ${MARK}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

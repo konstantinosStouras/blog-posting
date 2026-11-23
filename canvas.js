@@ -252,6 +252,7 @@ document.addEventListener('click', e => {
     const card = e.target.closest('[data-card]');
     if (card && !e.target.closest('a, input, label, button')) { tick(r, card.dataset.card, !current.selected.has(card.dataset.card)); return; }
   }
+  if (e.target.closest('a[href][target="_blank"]')) return;
   const set = e.target.closest('[data-set]'), tag = e.target.closest('[data-tag]'), trend = e.target.closest('[data-trend]'), rm = e.target.closest('[data-remove]');
   if (set && set.tagName !== 'SELECT') { e.preventDefault(); apply(r, {[set.dataset.set]: set.dataset.v}); }
   else if (trend) { e.preventDefault(); const v = trend.dataset.trend, on = current.f.trends.includes(v); apply(r, {trends: !v ? [] : trend.dataset.only ? [v] : on ? current.f.trends.filter(t => t !== v) : [...current.f.trends, v]}); }
