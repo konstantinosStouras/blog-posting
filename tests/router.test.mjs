@@ -4,7 +4,22 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {routeOf, href, restoreTarget} from '../router.js';
-import {isReservedUrlName, postPath} from '../util.js';
+import {isReservedUrlName, postPath, postAuthor, postFilter} from '../util.js';
+
+test('public pen names keep their label without a link or an author ID', () => {
+  const p = {authorName: 'Red <Robin>', authorId: 'private-id'};
+  assert.equal(postAuthor(p, false), '<span class="post-label">Red &lt;Robin&gt;</span>');
+  assert.match(postAuthor(p, true), /href="\/author\/private-id">Red &lt;Robin&gt;<\/a>/);
+  assert.doesNotMatch(postAuthor({}, true), /href/);
+});
+
+test('topic links stay on a public blog and only members get the All posts fallback', () => {
+  const blog = {blogId: 'operations'};
+  assert.equal(postFilter(blog, false, 'tag', 'A & B'), postFilter(blog, true, 'tag', 'A & B'));
+  assert.match(postFilter(blog, false, 'tag', 'A & B'), /href="\/operations\?tag=A%20%26%20B"/);
+  assert.equal(postFilter({}, false, 'industry', 'energy', 'Energy'), '<span class="post-label industry">Energy</span>');
+  assert.match(postFilter({}, true, 'industry', 'energy'), /href="\/posts\?industry=energy"/);
+});
 
 test('routeOf strips the mount point and housekeeping parameters', () => {
   assert.equal(routeOf('/ucd-blog/project-management', '', '/ucd-blog'), '/project-management');

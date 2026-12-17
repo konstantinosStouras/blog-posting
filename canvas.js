@@ -12,7 +12,7 @@
 // down to the posts in question (a megatrend, an academic year, a module…), tick them, delete
 // them in one go. Changing a filter drops the ticks on posts that leave the view, so what is
 // deleted is always what is on screen.
-import {esc, fmtDate, postPath, excerptOf, readingTime, wordCount, plainText, toast, orgList} from './util.js';
+import {esc, fmtDate, monthKey, monthName, postPath, postAuthor, excerptOf, readingTime, wordCount, plainText, toast, orgList} from './util.js';
 import {route, rewrite} from './router.js';
 import {INDUSTRIES, industryName} from './seed.js';
 
@@ -25,17 +25,21 @@ const TAG_LIMIT = 18;
 
 export function parseFilters(query = '') {
   const p = new URLSearchParams(String(query).replace(/^\?/, ''));
+  // Public archive links stay on the blog the visitor opened.
+  const month = p.get('month') || '';
   return {q: (p.get('q') || '').trim(), trends: (p.get('trend') || '').split(',').map(t => t.trim()).filter(Boolean), org: p.get('org') || '', industry: p.get('industry') || '', year: p.get('year') || '', module: p.get('module') || '', blog: p.get('blog') || '',
+    month: /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : '',
     tags: (p.get('tag') || '').split(',').map(t => t.trim()).filter(Boolean), sort: SORTS.some(s => s[0] === p.get('sort')) ? p.get('sort') : 'new'};
 }
 export function filterQuery(f) {
   const p = new URLSearchParams();
+  if (f.month) p.set('month', f.month);
   if (f.q) p.set('q', f.q); if (f.trends?.length) p.set('trend', f.trends.join(',')); if (f.org) p.set('org', f.org); if (f.industry) p.set('industry', f.industry); if (f.year) p.set('year', f.year);
   if (f.module) p.set('module', f.module); if (f.blog) p.set('blog', f.blog); if (f.tags?.length) p.set('tag', f.tags.join(',')); if (f.sort && f.sort !== 'new') p.set('sort', f.sort);
   const s = p.toString(); return s ? '?' + s : '';
 }
 const routeParts = () => { const h = route(); const i = h.indexOf('?'); return i < 0 ? [h, ''] : [h.slice(0, i), h.slice(i + 1)]; };
-export const activeFilterCount = f => [f.q, f.org, f.industry, f.year, f.module, f.blog].filter(Boolean).length + (f.tags?.length || 0) + (f.trends?.length || 0);
+export const activeFilterCount = f => [f.q, f.org, f.industry, f.year, f.month, f.module, f.blog].filter(Boolean).length + (f.tags?.length || 0) + (f.trends?.length || 0);
 
 // One canvas per page. The page renders the string renderCanvas() returns; the
 // document-level listeners at the bottom find the state again through `current`.
@@ -58,6 +62,7 @@ function textOf(p) {
   return searchIndex.get(key);
 }
 function matches(p, f, skip = '') {
+  if (f.month && monthKey(p.publishedAt || p.createdAt) !== f.month) return false;
   if (skip !== 'trend' && f.trends.length && !f.trends.includes(p.category)) return false;
   if (skip !== 'org' && f.org && !orgList(p.organisation).some(o => norm(o) === norm(f.org))) return false;
   if (skip !== 'industry' && f.industry && !(p.industries || []).includes(f.industry)) return false;
@@ -130,6 +135,7 @@ function bulkHtml(st) {
 }
 function countText(st) {
   const shown = st.posts.filter(p => matches(p, st.f)).length, total = st.posts.length;
+  if (st.f.month) return `${monthName(st.f.month)} · ${shown} post${shown === 1 ? '' : 's'}`;
   return activeFilterCount(st.f) ? `${shown} of ${total} post${total === 1 ? '' : 's'}` : `${total} post${total === 1 ? '' : 's'}`;
 }
 function filtersHtml(st) {
@@ -183,7 +189,7 @@ export function card(p, st = current || {f: parseFilters(''), base: '/posts', ca
     <h2>${st.opts?.showStatus && p.status !== 'published' ? `<span class="badge ${esc(p.status)}">${esc(p.status)}</span>` : ''}<a href="${postPath(p)}">${esc(p.title)}</a></h2>
     <p>${esc(p.excerpt || excerptOf(p.text ?? p.body ?? ''))}</p>
     <div class="tags">${(p.tags || []).map(t => `<a href="${link({tags: [t]})}" data-tag="${esc(t)}" data-only="1">${esc(t)}</a>`).join('')}</div>
-    <div class="meta"><a href="/author/${esc(p.authorId)}">${esc(p.authorName)}</a> · <a href="${link({year: yearKey(p)})}" data-set="year" data-v="${esc(yearKey(p))}" title="All posts from ${esc(yearKey(p))}">${fmtDate(p.publishedAt || p.updatedAt)}</a> · ${readingTime(words)}${module && st.f.module !== p.moduleId && st.modules.size > 1 ? ` · <a href="${link({module: p.moduleId})}" data-set="module" data-v="${esc(p.moduleId)}">${esc(module.code || module.title)}</a>` : ''}</div></article>`;
+    <div class="meta">${postAuthor(p, st.opts.signedIn)} · <a href="${link({year: yearKey(p)})}" data-set="year" data-v="${esc(yearKey(p))}" title="All posts from ${esc(yearKey(p))}">${fmtDate(p.publishedAt || p.updatedAt)}</a> · ${readingTime(words)}${module && st.f.module !== p.moduleId && st.modules.size > 1 ? ` · <a href="${link({module: p.moduleId})}" data-set="module" data-v="${esc(p.moduleId)}">${esc(module.code || module.title)}</a>` : ''}</div></article>`;
 }
 
 // ---------- behaviour (delegated, so the page only has to render the string) ----------
@@ -258,7 +264,7 @@ document.addEventListener('click', e => {
   else if (trend) { e.preventDefault(); const v = trend.dataset.trend, on = current.f.trends.includes(v); apply(r, {trends: !v ? [] : trend.dataset.only ? [v] : on ? current.f.trends.filter(t => t !== v) : [...current.f.trends, v]}); }
   else if (tag) { e.preventDefault(); const k = norm(tag.dataset.tag), on = current.f.tags.some(t => norm(t) === k); apply(r, {tags: tag.dataset.only ? [tag.dataset.tag] : on ? current.f.tags.filter(t => norm(t) !== k) : [...current.f.tags, tag.dataset.tag]}); }
   else if (rm) { const k = rm.dataset.remove; apply(r, k === 'tag' ? {tags: current.f.tags.filter(t => norm(t) !== norm(rm.dataset.v))} : k === 'trend' ? {trends: current.f.trends.filter(t => t !== rm.dataset.v)} : {[k]: ''}); }
-  else if (e.target.closest('[data-clear]')) { apply(r, {q: '', trends: [], org: '', industry: '', year: '', module: '', blog: '', tags: []}); r.querySelector('.canvas-search input').value = ''; }
+  else if (e.target.closest('[data-clear]')) { apply(r, {q: '', trends: [], org: '', industry: '', year: '', month: '', module: '', blog: '', tags: []}); r.querySelector('.canvas-search input').value = ''; }
   else if (e.target.closest('[data-more-tags]')) { current.allTags = !current.allTags; refreshFilters(r); }
   else return;
   if ((set || tag || trend || rm) && e.target.closest('.card')) r.querySelector('.canvas-grid').scrollIntoView({block: 'nearest'});

@@ -37,9 +37,11 @@ UCD blog hosts public **blogs**, each written on by one or more **modules**.
   the instructor area lists posts by blog, module and year, and the canvas
   offers the same facets to readers.
 
-Anyone with a canvas link can read its published posts. The signed-in directory,
-search and recent posts follow the reader's modules and canvases. The admin
-can browse all canvases. Briefs, drafts, discussions and rosters have separate
+Anyone with a canvas link can read its published posts. Visitors can search that
+blog and browse its recent posts and monthly archives from the footer. The same
+view applies to signed-in readers visiting a blog outside their memberships.
+Elsewhere the signed-in directory, search and recent posts follow the reader's
+modules and canvases. The admin can browse all canvases. Briefs, drafts, discussions and rosters have separate
 membership and staff permissions. Writing,
 commenting and liking require a verified account and an invitation-based
 membership in a module. A student who signs in lands on the blog of their
@@ -226,9 +228,9 @@ The public web configuration is in `firebase-config.js`. See `_SETUP-FIREBASE.md
 
 ## Feedback button
 
-Every page carries a **Feedback** button at the bottom right, for visitors,
-students, instructors and the admin alike, signed in or not (the same idea as
-the Feedback page on stouras.com/lit). The dialog takes any mix of three inputs:
+The signed-out welcome page ends with just the site credits. On other pages,
+visitors and signed-in readers can use the **Feedback** button at the bottom right.
+The dialog takes any mix of three inputs:
 a written note, up to five **screenshots** (dropped, browsed or pasted with
 Ctrl+V; downscaled and JPEG-compressed in the browser) and one **voice note**
 recorded with the microphone (MediaRecorder: Opus/WebM in Chrome and Firefox,

@@ -112,12 +112,14 @@ async function renderPoll(el, opts) {
   const {post, user, store} = opts;
   const closesAt = p.days && post?.publishedAt ? post.publishedAt + p.days * 86400000 : 0, closed = closesAt && Date.now() > closesAt;
   let votes = {counts: {}, mine: null, total: 0};
-  if (post?.id && store) { try { votes = await store.pollVotes(post.id, p.id, user); } catch (e) { console.warn(e); } }
+  if (user && post?.id && store) { try { votes = await store.pollVotes(post.id, p.id, user); } catch (e) { console.warn(e); } }
   const draw = () => {
-    const total = votes.total, show = votes.mine !== null || closed || opts.preview;
+    const total = votes.total, show = opts.preview || (user && (votes.mine !== null || closed));
+    const hint = !user && !opts.preview ? (closed ? 'Poll closed.' : 'Log in to vote.')
+      : p.hide ? (votes.mine !== null ? 'Thanks for voting.' : 'Vote counts are hidden.') : `${total} vote${total === 1 ? '' : 's'}`;
     el.innerHTML = `<div class="poll-card"><div class="poll-kicker">Poll${closed ? ' · closed' : closesAt ? ` · closes ${new Date(closesAt).toLocaleDateString('en-IE', {day: 'numeric', month: 'short'})}` : ''}</div><h4>${esc(p.q)}</h4>
       ${p.options.map((o, i) => { const n = votes.counts[i] || 0, pct = total ? Math.round(n / total * 100) : 0; return `<button type="button" class="poll-opt ${votes.mine === i ? 'mine' : ''} ${show ? 'show' : ''}" data-opt="${i}" ${closed || opts.preview ? 'disabled' : ''}><span class="bar" style="width:${show && !p.hide ? pct : 0}%"></span><span class="lbl">${esc(o)}</span>${show && !p.hide ? `<span class="pct">${pct}%</span>` : ''}</button>`; }).join('')}
-      <p class="hint">${p.hide ? (votes.mine !== null ? 'Thanks for voting.' : 'Vote counts are hidden.') : `${total} vote${total === 1 ? '' : 's'}`}${!user && !opts.preview ? ' · log in to vote' : ''}</p></div>`;
+      <p class="hint">${hint}</p></div>`;
     el.querySelectorAll('[data-opt]').forEach(b => b.onclick = async () => {
       if (!user) { toast('Log in with your module invitation to vote.', 'error'); return; }
       try { votes = await store.votePoll(post.id, p.id, +b.dataset.opt, user); draw(); } catch (e) { toast(e.message, 'error'); }

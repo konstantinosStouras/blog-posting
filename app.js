@@ -16,7 +16,7 @@ import {startWritingTimer} from './writing-time.js';
 import {renderCanvas, filterQuery} from './canvas.js';
 import {enhance} from './blocks.js';
 import {makeTablesSortable} from './sortable-tables.js';
-import {esc, fmtDate, fmtDateTime, monthKey, monthName, postPath, sanitize, plainText, wordCount, excerptOf, readingTime, by, groupBy, toast, shrinkImage, slugify, newId, pageHead, linkedinUrl, orgList, orgPhrase, fmtBytes, isReservedUrlName} from './util.js';
+import {esc, fmtDate, fmtDateTime, monthKey, monthName, postPath, postAuthor, postFilter, sanitize, plainText, wordCount, excerptOf, readingTime, by, groupBy, toast, shrinkImage, slugify, newId, pageHead, linkedinUrl, orgList, orgPhrase, fmtBytes, isReservedUrlName} from './util.js';
 const postWords = p => p.wordCount ?? wordCount(p.body || '');   // the text lives in its own record; the post record carries the count
 import {openShare, printPost} from './share.js';
 import {replyRulesOf, INDUSTRIES, MAX_INDUSTRIES, industryName} from './seed.js';
@@ -179,39 +179,64 @@ function renderHeader(path = route(), blog = blogOnPath(path)) {
   const search = $header.querySelector('.searchbox');
   if (search) search.onsubmit = e => { e.preventDefault(); navigate('/posts' + filterQuery({q: e.target.q.value.trim()})); };
 }
+function backToTop() {
+  window.scrollTo({top: 0});
+  document.querySelector('.masthead a')?.focus({preventScroll: true});
+}
 async function renderFooter(seq = renderSeq) {
   document.body.classList.toggle('writing', liveView === 'editor');   // lifts the Feedback button above the writer's sticky footer
-  if (liveView === 'editor') { $footer.innerHTML = ''; return; }   // the writer page is full-bleed
-  const u = user();
-  $footer.parentElement.classList.toggle('visitor-footer', !u);
-  if (!u) {
-    $footer.innerHTML = `<div class="visitor-info">
-      <div><strong>${esc(blogOnPath(route())?.title || S.title)}</strong>
-      <p>Anyone can read published posts. Discussions are open to classmates and instructors.</p></div>
-      <button type="button" class="back-top">Back to top ↑</button>
+  if (liveView === 'editor' || $app.querySelector(':scope > .welcome')) { $footer.replaceChildren(); return; }
+  const u = user(), publicBlog = VISITING;
+  const topButton = '<button type="button" class="back-top">Back to top ↑</button>';
+  if (!u && !publicBlog) {   // An invitation page without a public blog.
+    $footer.innerHTML = `<div class="inner visitor-info">
+      <div><h3>${esc(S.title)}</h3>
+      <p class="colophon">Anyone can read published posts. Discussions are open to classmates and instructors.</p></div>
+      ${topButton}
     </div>`;
-    $footer.querySelector('.back-top').onclick = () => {
-      window.scrollTo({top: 0});
-      document.querySelector('.masthead a')?.focus({preventScroll: true});
-    };
+    $footer.querySelector('.back-top').onclick = backToTop;
     return;
   }
-  let posts, comments;
-  try { [posts, comments] = await Promise.all([store.listPosts({status: 'published'}), store.recentComments(5)]); } catch (e) { console.warn('footer', e); return; }
-  if (seq !== renderSeq || liveView === 'editor') { if (liveView === 'editor') $footer.innerHTML = ''; return; }   // a later navigation won; do not paint over it
-  posts.sort(by('publishedAt'));
-  const byPost = Object.fromEntries(posts.map(p => [p.id, p]));
-  const perMonth = groupBy(posts, p => monthKey(p.publishedAt));
+  // Visitors can search and browse the current blog. Members keep their usual All posts scope.
+  const source = publicBlog ? {status: 'published', blogId: publicBlog.id} : {status: 'published'};
+  const searchPath = publicBlog ? '/' + publicBlog.id : '/posts';
+  const archivePath = m => publicBlog ? searchPath + filterQuery({month: m}) : '/archive/' + m;
+  const [posts, comments] = await Promise.all([
+    store.listPosts(source).catch(e => { console.warn('footer posts', e); return null; }),
+    publicBlog ? [] : store.recentComments(5).catch(e => { console.warn('footer comments', e); return null; })
+  ]);
+  if (seq !== renderSeq || liveView === 'editor') return;
+  const recent = (posts || []).slice().sort(by('publishedAt'));
+  const byPost = Object.fromEntries(recent.map(p => [p.id, p]));
+  const perMonth = groupBy(recent, p => monthKey(p.publishedAt || p.createdAt));
   const months = Object.keys(perMonth).sort().reverse();
+  const postItems = recent.slice(0, 5).map(p => `<li><a href="${postPath(p)}">${esc(p.title)}</a></li>`).join('');
+  const commentItems = (comments || []).filter(c => byPost[c.postId]).map(c =>
+    `<li><b>${esc(c.authorName)}</b> on <a href="${postPath(byPost[c.postId])}">${esc(byPost[c.postId].title)}</a></li>`).join('');
+  const archiveItems = months.map(m =>
+    `<li><a href="${esc(archivePath(m))}">${monthName(m)}</a> <span class="muted">(${perMonth[m].length})</span></li>`).join('');
+  const noComments = publicBlog
+    ? (u ? 'Only module members and instructors can read comments.' : 'Log in to read discussions in your module.')
+    : (!comments || !posts ? 'Could not load comments.' : 'No comments yet.');
+  const searchLabel = publicBlog ? 'Search this blog' : 'Search posts';
   $footer.innerHTML = `<div class="inner">
-    <div><form class="widget-search" role="search"><input name="q" placeholder="Search" aria-label="Search"><button>Search</button></form>
-      <h3>Recent posts</h3><ul>${posts.slice(0, 5).map(p => `<li><a href="${postPath(p)}">${esc(p.title)}</a></li>`).join('') || '<li class="muted">Nothing published yet.</li>'}</ul>
-      <p class="colophon">${esc(S.title)}. Published posts are public; the discussion under each is for the students of its module and their instructors.</p></div>
-    <div><h3>Recent comments</h3><ul>${comments.filter(c => byPost[c.postId]).map(c => `<li><b>${esc(c.authorName)}</b> on <a href="${postPath(byPost[c.postId])}">${esc(byPost[c.postId].title)}</a></li>`).join('') || '<li class="muted">No comments yet.</li>'}</ul>
-      <h3>Archives</h3><ul>${months.map(m => `<li><a href="/archive/${m}">${monthName(m)}</a> <span class="muted">(${perMonth[m].length})</span></li>`).join('')}</ul></div>
-    <div><h3>About</h3><ul><li><a href="/blogs">${u.role === 'admin' ? 'Explore blogs' : 'My blogs'}</a></li><li><a href="https://www.stouras.com/" target="_blank" rel="noopener">stouras.com</a></li></ul></div>
+    <form class="widget-search" role="search" aria-label="Footer">
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+      <input type="search" name="q" placeholder="${searchLabel}" aria-label="${searchLabel}">
+      <button type="submit">Search</button>
+    </form>
+    <div class="footer-columns">
+      <section><h3>Recent posts</h3><ul>${postItems || `<li class="muted">${posts ? 'Nothing published yet.' : 'Could not load posts.'}</li>`}</ul></section>
+      <section><h3>Recent comments</h3><ul>${commentItems || `<li class="muted">${noComments}</li>`}</ul></section>
+      <section><h3>Archives</h3><ul>${archiveItems || `<li class="muted">${posts ? 'No archives yet.' : 'Could not load archives.'}</li>`}</ul></section>
+    </div>
+    <div class="footer-note"><p class="colophon">Anyone can read published posts. Discussions are for classmates and instructors.</p>${topButton}</div>
   </div>`;
-  $footer.querySelector('.widget-search').onsubmit = e => { e.preventDefault(); navigate('/posts' + filterQuery({q: e.target.q.value.trim()})); };
+  $footer.querySelector('.widget-search').onsubmit = e => {
+    e.preventDefault();
+    if (!navigate(searchPath + filterQuery({q: e.target.q.value.trim()}))) backToTop();
+  };
+  $footer.querySelector('.back-top').onclick = backToTop;
 }
 
 // ---------- cards ----------
@@ -221,7 +246,7 @@ async function renderFooter(seq = renderSeq) {
 // Which module a post belongs to (the module facet, the module on a card) is shown to the
 // module's instructors, the blog's owners and the admin only: a student sees one canvas.
 const seesModule = (u, m) => !!u && !u.studentPreview && (u.role === 'admin' || (m.teacherIds || []).includes(u.uid) || (u.managedBlogIds || []).includes(m.blogId));
-const canvas = (posts, o = {}) => { const u = user(), labels = [...new Set(BLOGS.filter(b => (b.categories || []).length).map(b => b.categoryLabel || 'Category'))]; return renderCanvas(posts, {categories: allCategories(), categoryLabel: labels.length === 1 ? labels[0] : 'Category', blogs: BLOGS, bulk: u && rank(u.role) >= 1 ? {canDelete: p => can(u, 'delete', p), deletePosts: ids => store.deletePosts(ids)} : null, ...o, modules: (o.modules || []).filter(m => seesModule(u, m))}); };
+const canvas = (posts, o = {}) => { const u = user(), labels = [...new Set(BLOGS.filter(b => (b.categories || []).length).map(b => b.categoryLabel || 'Category'))]; return renderCanvas(posts, {categories: allCategories(), categoryLabel: labels.length === 1 ? labels[0] : 'Category', blogs: BLOGS, bulk: u && rank(u.role) >= 1 ? {canDelete: p => can(u, 'delete', p), deletePosts: ids => store.deletePosts(ids)} : null, ...o, signedIn: !!u, modules: (o.modules || []).filter(m => seesModule(u, m))}); };
 configurePlatform($app,canvas);
 
 // ---------- pages ----------
@@ -279,7 +304,7 @@ function lateNote(p, module, u) {
 // moves above the article and the details list is dropped, as the byline already shows them.
 function postSideHtml(p, {u, module, blog, words, context, peer = null}) {
   const row = (k, v) => v ? `<div class="fact"><dt>${k}</dt><dd>${v}</dd></div>` : '';
-  const editor = u && can(u, 'edit', p, context);
+  const editor = u && can(u, 'edit', p, context), signedIn = !!u;
   const tools = editor ? `<div class="post-actions side-tools"><div class="side-status"><span class="badge ${p.status}">${p.status}</span><span class="muted">${words} words</span></div>
       <a class="btn small" href="/edit/${encodeURIComponent(p.id)}">Edit</a>
       ${p.status !== 'published' && can(u, 'publish', p, context) ? `<button class="btn small primary" data-act="publish">Publish</button>` : ''}
@@ -290,22 +315,22 @@ function postSideHtml(p, {u, module, blog, words, context, peer = null}) {
       ${row('Published', p.status === 'published' && p.publishedAt ? fmtDate(p.publishedAt) : '<span class="muted">Not yet</span>')}
       ${row('Last edited', edited)}
       ${row('Length', `${readingTime(words)} · ${words} words`)}
-      ${row('Author', `<a href="/author/${esc(p.authorId || '')}">${esc(p.authorName || 'you')}</a>${p.organisation ? ` · ${esc(p.organisation)}` : ''}`)}
+      ${row('Author', `${postAuthor(p, signedIn)}${p.organisation ? ` · ${esc(p.organisation)}` : ''}`)}
       ${row('Blog', blog ? `<a href="/${esc(blog.id)}">${esc(blog.title)}</a>` : '')}
       ${row('Module', module ? `${esc(module.code || module.title)}${module.code && module.title ? ` <span class="muted">${esc(module.title)}</span>` : ''}${p.academicYear ? ` <span class="muted">${esc(p.academicYear)}</span>` : ''}` : '')}
       ${row('Deadline', editor && module?.deadline ? fmtDeadline(module.deadline) : '')}
-      ${row('Trend', p.category ? `<a href="${p.blogId ? '/' + esc(p.blogId) : '/posts'}?trend=${esc(p.category)}">${esc(catName(p.category, p))}</a>` : '')}
-      ${row('Industries', (p.industries || []).map(s => `<a href="${p.blogId ? '/' + esc(p.blogId) : '/posts'}?industry=${esc(s)}">${esc(industryName(s))}</a>`).join(', '))}
+      ${row('Trend', p.category ? postFilter(p, signedIn, 'trend', p.category, catName(p.category, p)) : '')}
+      ${row('Industries', (p.industries || []).map(s => postFilter(p, signedIn, 'industry', s, industryName(s))).join(', '))}
     </dl></aside>`;
 }
 function articleHtml(p, {blog = null, words = null, likes = [], bookmarks = [], comments = 0, me = null, preview = false} = {}) {
-  const w = words ?? postWords(p);
+  const w = words ?? postWords(p), signedIn = !!me;
   const liked = !!me && !!likes?.includes(me.uid), saved = !!me && (me.bookmarkedPosts || []).includes(p.id);
   return `<header class="post-head">
-    ${p.category || (p.industries || []).length ? `<div class="cat">${p.category ? `<a href="${p.blogId ? '/' + esc(p.blogId) : '/posts'}?trend=${esc(p.category)}">${esc(catName(p.category, p))}</a>` : ''}${(p.industries || []).map(s => `<a class="industry" href="${p.blogId ? '/' + esc(p.blogId) : '/posts'}?industry=${esc(s)}">${esc(industryName(s))}</a>`).join('')}</div>` : ''}
+    ${p.category || (p.industries || []).length ? `<div class="cat">${p.category ? postFilter(p, signedIn, 'trend', p.category, catName(p.category, p)) : ''}${(p.industries || []).map(s => postFilter(p, signedIn, 'industry', s, industryName(s))).join('')}</div>` : ''}
     <h1>${esc(p.title || 'Untitled')}</h1>
     ${p.excerpt ? `<p class="subtitle">${esc(p.excerpt)}</p>` : ''}
-    <div class="byline"><span class="avatar">${esc((p.authorName || '?')[0].toUpperCase())}</span><div><a href="/author/${esc(p.authorId || '')}"><b>${esc(p.authorName || 'you')}</b></a>${p.organisation ? ` · ${esc(p.organisation)}` : ''}<br><span class="muted">${fmtDate(p.publishedAt || p.updatedAt || Date.now())} · ${readingTime(w)}${blog ? ` · <a href="/${esc(blog.id)}">${esc(blog.title)}</a>` : ''}</span></div></div>
+    <div class="byline"><span class="avatar">${esc((p.authorName || '?')[0].toUpperCase())}</span><div><b>${postAuthor(p, signedIn)}</b>${p.organisation ? ` · ${esc(p.organisation)}` : ''}<br><span class="muted">${fmtDate(p.publishedAt || p.updatedAt || Date.now())} · ${readingTime(w)}${blog ? ` · <a href="/${esc(blog.id)}">${esc(blog.title)}</a>` : ''}</span></div></div>
     <div class="post-actions-row" role="group" aria-label="Post actions">
       <button type="button" class="react ${liked ? 'on' : ''}" data-like ${preview || p.status !== 'published' ? 'disabled' : ''} aria-pressed="${liked}" aria-label="Like">${ICON.heart}<span>${likes?.length || ''}</span></button>
       <a class="react" href="#comments" data-comments aria-label="Comments">${ICON.comment}<span>${comments || ''}</span></a>
@@ -315,7 +340,7 @@ function articleHtml(p, {blog = null, words = null, likes = [], bookmarks = [], 
       <button type="button" class="react" data-pdf ${preview ? 'disabled' : ''} aria-label="Save as PDF" title="Save as PDF">${ICON.pdf}</button>
     </div></header>
     <div class="body">${sanitize(p.body || '')}</div>
-    ${(p.tags || []).length ? `<div class="tags">${p.tags.map(t => `<a href="${p.blogId ? '/' + esc(p.blogId) : '/posts'}?tag=${encodeURIComponent(t)}">${esc(t)}</a>`).join('')}</div>` : ''}`;
+    ${(p.tags || []).length ? `<div class="tags">${p.tags.map(t => postFilter(p, signedIn, 'tag', t)).join('')}</div>` : ''}`;
 }
 
 async function postView(slug, blogId = null) {
@@ -325,9 +350,11 @@ async function postView(slug, blogId = null) {
   if (!p || (p.status !== 'published' && !(u && can(u, 'edit', p, S)))) { $app.innerHTML = `<p class="empty">That post is not available. <a href="/">Back to the blog</a></p>`; return; }
   // The peer-review panel: an assigned reviewer's "Submit blog assessment", or the author's released feedback (peer-review.js).
   const [module, blog, mine, peer, comments, likes, bookmarks] = await Promise.all([
-    p.moduleId ? store.getModule(p.moduleId) : null, blogOf(p) || store.getBlog(p.blogId), u ? store.listMyModules() : [],
+    u && p.moduleId ? store.getModule(p.moduleId) : null, blogOf(p) || (p.blogId ? store.getBlog(p.blogId) : null), u ? store.listMyModules() : [],
     u && p.moduleId ? import('./peer-review.js').then(m => m.peerSidePanel(p, u)).catch(() => null) : null,
-    store.listComments(p.id, {moduleId: p.moduleId, blogId: p.blogId}), (u || store.mode === 'local' ? store.listLikes(p.id).catch(() => null) : null), store.listBookmarks(p.id)
+    u ? store.listComments(p.id, {moduleId: p.moduleId, blogId: p.blogId}) : [],
+    u ? store.listLikes(p.id).catch(() => null) : null,
+    u ? store.listBookmarks(p.id) : []
   ]);
   // Cohort rules (approval, open/closed) come from the module; the comments policy from the blog.
   const context = {...S, ...(module || {}), allowComments: blog ? blog.allowComments !== false : true};
@@ -339,7 +366,7 @@ async function postView(slug, blogId = null) {
   const words = wordCount(p.body);
   $app.innerHTML = `${blog ? `<p class="page-sub"><a href="/${esc(blog.id)}">${esc(blog.title)}</a>${showModule ? ` · ${esc(module.code || module.title)}${p.academicYear ? ' ' + esc(p.academicYear) : ''}` : ''}</p>` : ''}<div class="post-layout"><article class="post">
     ${articleHtml(p, {blog, words, likes, bookmarks, comments: comments.length, me: u})}
-    <div class="authorbox"><span class="avatar">${esc((p.authorName || '?')[0].toUpperCase())}</span><div>Written by <a href="/author/${esc(p.authorId)}"><b>${esc(p.authorName)}</b></a>${blog ? ` for the <a href="/${esc(blog.id)}">${esc(blog.title)}</a> blog` : ''}.<br><span class="muted">The author's open questions at the end are an invitation. Leave a comment.</span></div></div>
+    <div class="authorbox"><span class="avatar">${esc((p.authorName || '?')[0].toUpperCase())}</span><div>Written by <b>${postAuthor(p, !!u)}</b>${blog ? ` for the <a href="/${esc(blog.id)}">${esc(blog.title)}</a> blog` : ''}.<br><span class="muted">The author's open questions at the end are an invitation. Leave a comment.</span></div></div>
     <section class="comments" id="comments"><h2>Discussion about this post</h2>
       ${context.allowComments === false ? '<p class="muted">Comments are closed.</p>' : canParticipate ? commentFormHtml(u, blog) : u ? '<p class="muted">The discussion under this post is for its author’s classmates and their instructors.</p>' : `<p class="muted">You must be <button class="linkish" id="login-to-comment">logged in</button> with a module invitation to post a comment.</p>`}
       <p class="comment-count" id="comment-count"></p>
@@ -774,7 +801,7 @@ async function editorView(id, moduleId) {
     const words = wordCount(draft.body);
     const shell = document.createElement('div'); shell.className = 'preview-shell';
     shell.innerHTML = `<div class="preview-bar"><div class="seg" role="tablist"><button type="button" role="tab" data-dev="mobile" aria-selected="true">Mobile</button><button type="button" role="tab" data-dev="desktop" aria-selected="false">Desktop</button></div><span class="muted small">This is how readers will see your post.</span><span class="grow"></span><button type="button" class="btn ghost" id="pv-share">Share</button><button type="button" class="btn accent" id="pv-done">Done</button></div>
-      <div class="preview-stage mobile"><div class="device"><div class="device-bar"><span>9:41</span><i></i><span>●●●</span></div><div class="device-chrome"><span class="dots"><i></i><i></i><i></i></span><span class="url">${esc(location.host + location.pathname)}</span></div><div class="device-screen"><div class="mini-mast">${esc(S.title)}</div><article class="post">${articleHtml({...draft, authorName, authorId: draft.authorId || u.uid, publishedAt: draft.publishedAt || Date.now()}, {blog, words, preview: true})}</article></div></div></div>`;
+      <div class="preview-stage mobile"><div class="device"><div class="device-bar"><span>9:41</span><i></i><span>●●●</span></div><div class="device-chrome"><span class="dots"><i></i><i></i><i></i></span><span class="url">${esc(location.host + location.pathname)}</span></div><div class="device-screen"><div class="mini-mast">${esc(S.title)}</div><article class="post">${articleHtml({...draft, authorName, authorId: draft.authorId || u.uid, publishedAt: draft.publishedAt || Date.now()}, {blog, words, me: u, preview: true})}</article></div></div></div>`;
     $app.replaceChildren(shell, sheet);
     enhance(shell.querySelector('.post .body'), {preview: true, post: draft});
     shell.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => { shell.querySelectorAll('[data-dev]').forEach(x => x.setAttribute('aria-selected', x === b)); shell.querySelector('.preview-stage').className = 'preview-stage ' + b.dataset.dev; });
@@ -1042,7 +1069,7 @@ async function admin(tab = 'users', moduleId = '') {
       if (tagline) tagline.textContent = S.tagline;
       const loginTitle = $app.querySelector('.welcome-card h3');
       if (loginTitle) loginTitle.textContent = 'Log in to ' + S.title;
-      if (!user()) renderFooter();
+      if (!user() && !VISITING) renderFooter();
       return;
     }
     const next = store.currentUser();

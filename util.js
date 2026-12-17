@@ -26,6 +26,19 @@ export const isReservedUrlName = s => RESERVED_URL_NAMES.has(String(s || '').toL
 // A post lives under its blog's canvas: /project-management/2026/11/my-post. A post with no blog keeps the bare date address.
 export const postPath = p => `${p.blogId ? '/' + encodeURIComponent(p.blogId) : ''}/${monthKey(p.publishedAt || p.createdAt).replace('-', '/')}/${encodeURIComponent(p.slug)}`;
 
+// Keep public metadata in the same style, without links to signed-in archives.
+function postLabel(text, path, industry = false) {
+  const cls = industry ? 'post-label industry' : 'post-label';
+  return path ? `<a class="${cls}" href="${esc(path)}">${esc(text)}</a>` : `<span class="${cls}">${esc(text)}</span>`;
+}
+export function postAuthor(p, signedIn) {
+  return postLabel(p.authorName || 'you', signedIn && p.authorId ? '/author/' + encodeURIComponent(p.authorId) : null);
+}
+export function postFilter(p, signedIn, key, value, label = value) {
+  const base = p.blogId ? '/' + encodeURIComponent(p.blogId) : signedIn ? '/posts' : null;
+  return postLabel(label, base && base + '?' + key + '=' + encodeURIComponent(value), key === 'industry');
+}
+
 // Everything a student writes is sanitised BOTH when saved and when rendered.
 export function sanitize(html) {
   if (!window.DOMPurify) return esc(html);
