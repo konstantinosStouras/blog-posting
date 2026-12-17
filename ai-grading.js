@@ -20,7 +20,7 @@ const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 
 // The local prototype has a demo grader so the whole workflow can be tried
 // without a key: a deterministic grade and feedback from the post itself.
-const DEMO = {name: 'Demo grader (no API, local prototype)', keyHint: '', console: '', models: [{id: 'demo', name: 'Demo'}], efforts: ['low', 'high'], defaultEffort: 'high'};
+const DEMO = {name: 'Local demo (no API)', keyHint: '', console: '', models: [{id: 'demo', name: 'Demo'}], efforts: ['low', 'high'], defaultEffort: 'high'};
 async function demoCall({user, system}) {
   await new Promise(r => setTimeout(r, 400));
   const text = user.slice(user.indexOf('Blog post:')), words = text.split(/\s+/).length, links = (text.match(/\(https?:\/\//g) || []).length;

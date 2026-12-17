@@ -10,6 +10,7 @@
 //   modules/{id}            a cohort: roster, invitations, academic year, deadline, blogId
 //   posts/{id}, comments/{id}, settings/site
 import {firebaseConfig, ADMIN_EMAIL} from './firebase-config.js';
+import {can} from './permissions.js';
 import {DEFAULT_SETTINGS, EMPTY_EXERCISE} from './seed.js';
 import {newId, slugify, wordCount, excerptOf, plainText, isReservedUrlName, academicYearOf} from './util.js';
 import {registrationProfile, shareProfileRequests} from './registration.js';
@@ -775,10 +776,16 @@ export const firebase = {
   async addComment({postId, body, parentId = ''}, u) { if (!user?.emailVerified) throw Error('Verify your sign-in email before commenting.'); const post = await this.getPost(postId); if (!post) throw Error('Post not found.'); const c = {postId, parentId: parentId || '', moduleId:post.moduleId, blogId: post.blogId || '', body, authorId: u.uid, authorName: u.penName || 'student', createdAt: Date.now(), likedBy: []}; const ref = await F.addDoc(F.collection(db, 'comments'), c); notify(); return {id: ref.id, ...c}; },
   // A thread goes with its first comment where the rules allow (staff, or replies of one's own);
   // a reply that cannot be removed is shown at the top level afterwards.
-  async deleteComment(id) {
-    await F.deleteDoc(F.doc(db, 'comments', id));
-    const rs = await getDocs(F.query(F.collection(db, 'comments'), F.where('parentId', '==', id)));
-    for (const r of rs.docs) { try { await F.deleteDoc(r.ref); } catch {} }
+  async deleteComment(id, post) {
+    // A parentId-only query is outside a member's read scope. Use the same
+    // module/blog-scoped list as the thread, before making any changes.
+    const thread = await this.listComments(post.id, {moduleId: post.moduleId, blogId: post.blogId});
+    const actor = this.currentUser();
+    const replies = thread.filter(c => c.parentId === id && can(actor, 'deleteComment', c));
+    const batch = F.writeBatch(db);
+    batch.delete(F.doc(db, 'comments', id));
+    for (const r of replies) batch.delete(F.doc(db, 'comments', r.id));
+    await batch.commit();
     notify();
   },
   async editComment(id, body, u) {

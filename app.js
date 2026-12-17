@@ -339,9 +339,10 @@ function articleHtml(p, {blog = null, words = null, likes = [], bookmarks = [], 
       <button type="button" class="react ${liked ? 'on' : ''}" data-like ${preview || p.status !== 'published' ? 'disabled' : ''} aria-pressed="${liked}" aria-label="Like">${ICON.heart}<span>${likes?.length || ''}</span></button>
       <a class="react" href="#comments" data-comments aria-label="Comments">${ICON.comment}<span>${comments || ''}</span></a>
       <button type="button" class="react ${saved ? 'on' : ''}" data-bookmark ${preview || p.status !== 'published' ? 'disabled' : ''} aria-pressed="${saved}" aria-label="Bookmark" title="${saved ? 'Bookmarked: find it on your profile' : 'Bookmark this post'}">${ICON.star}<span>${bookmarks.length || ''}</span></button>
-      <span class="grow"></span>
-      <button type="button" class="react wide" data-share ${preview ? 'disabled' : ''}>${ICON.share}<span>Share</span></button>
-      <button type="button" class="react" data-pdf ${preview ? 'disabled' : ''} aria-label="Save as PDF" title="Save as PDF">${ICON.pdf}</button>
+      <div class="post-tools">
+        <button type="button" class="react wide" data-share ${preview ? 'disabled' : ''}>${ICON.share}<span>Share</span></button>
+        <button type="button" class="react" data-pdf ${preview ? 'disabled' : ''} aria-label="Save as PDF" title="Save as PDF">${ICON.pdf}</button>
+      </div>
     </div></header>
     <div class="body">${sanitize(p.body || '')}</div>
     ${(p.tags || []).length ? `<div class="tags">${p.tags.map(t => postFilter(p, signedIn, 'tag', t)).join('')}</div>` : ''}`;
@@ -387,7 +388,7 @@ async function postView(slug, blogId = null) {
   const drawComments = cs => {
     const n = cs.length;
     $app.querySelector('#comment-count').textContent = n ? `${n} comment${n === 1 ? '' : 's'}` : '';
-    $app.querySelector('#comment-list').innerHTML = threadsHtml(cs, {u, p, blog, canReply, canLike: !!canParticipate});
+    $app.querySelector('#comment-list').innerHTML = threadsHtml(cs, {u: user(), p, blog, canReply, canLike: !!canParticipate});
     const badge = $app.querySelector('[data-comments] span'); if (badge) badge.textContent = n || '';
   };
   const refreshComments = async () => drawComments(await store.listComments(p.id, {moduleId: p.moduleId, blogId: p.blogId}));
@@ -404,8 +405,13 @@ async function postView(slug, blogId = null) {
     const f = e.target.closest('form.reply'); if (!f) return;
     e.preventDefault(); const body = f.body.value.trim(); if (!body) return;
     const button = f.querySelector('button[type="submit"]'); button.disabled = true;
-    try { await quietly(() => store.addComment({postId: p.id, body, parentId: f.dataset.parent || ''}, u)); toast(f.dataset.parent ? 'Reply posted.' : 'Comment posted.'); await refreshComments(); if (!f.dataset.parent) f.reset(); }
-    catch (err) { toast(err.message, 'error'); button.disabled = false; }
+    try {
+      await quietly(() => store.addComment({postId: p.id, body, parentId: f.dataset.parent || ''}, u));
+      if (f.dataset.parent) f.remove(); else f.reset();
+      toast(f.dataset.parent ? 'Reply posted.' : 'Comment posted.');
+      await refreshComments();
+    } catch (err) { toast(err.message, 'error'); }
+    finally { button.disabled = false; }
   };
   enhance($app.querySelector('.post .body'), {post: p, user: u, store});
   $app.querySelector('[data-share]').onclick = () => openShare(p, {blog, module: shareModule});
@@ -453,16 +459,28 @@ async function postView(slug, blogId = null) {
   };
   $app.onclick = async e => {
     const del = e.target.closest('[data-del-comment]');
-    if (del) { if (confirm('Delete this comment?')) { try { await quietly(() => store.deleteComment(del.dataset.delComment)); await refreshComments(); } catch (err) { return toast(err.message, 'error'); } } return; }
+    if (del) {
+      if (!confirm('Delete this comment and any replies you can remove?')) return;
+      try { await quietly(() => store.deleteComment(del.dataset.delComment, p)); await refreshComments(); }
+      catch (err) { toast(err.message, 'error'); }
+      return;
+    }
     const star = e.target.closest('[data-bookmark-comment]');
     if (star) {
-      try { const n = await store.toggleBookmark('comment', star.dataset.bookmarkComment); star.classList.toggle('on', n.on); star.setAttribute('aria-pressed', n.on); star.title = n.on ? 'Bookmarked: find it on your profile' : 'Bookmark this comment'; star.querySelector('span').textContent = n.on ? 'Saved' : 'Save'; toast(n.on ? 'Comment bookmarked. Find it on your profile.' : 'Bookmark removed.'); } catch (err) { toast(err.message, 'error'); }
+      try { const n = await quietly(() => store.toggleBookmark('comment', star.dataset.bookmarkComment)); star.classList.toggle('on', n.on); star.setAttribute('aria-pressed', n.on); star.title = n.on ? 'Bookmarked: find it on your profile' : 'Bookmark this comment'; star.querySelector('span').textContent = n.on ? 'Saved' : 'Save'; toast(n.on ? 'Comment bookmarked. Find it on your profile.' : 'Bookmark removed.'); } catch (err) { toast(err.message, 'error'); }
       return;
     }
     const like = e.target.closest('[data-like-comment]');
     if (like) {
       if (!u) { store.mode === 'firebase' ? openAuthModal() : toast('Pick an account with "View as" at the top right.'); return; }
-      try { const n = await quietly(() => store.toggleCommentLike(like.dataset.likeComment, u)); like.classList.toggle('on', n.liked); like.setAttribute('aria-pressed', n.liked); like.querySelector('span').textContent = `Like${n.count ? ` (${n.count})` : ''}`; if (!$app.querySelector('form.reply.inline')) await refreshComments(); } catch (err) { toast(err.message, 'error'); }   // redrawn for the "Liked by" badge, unless a reply is being written
+      try {
+        const n = await quietly(() => store.toggleCommentLike(like.dataset.likeComment, u));
+        like.classList.toggle('on', n.liked);
+        like.setAttribute('aria-pressed', n.liked);
+        like.querySelector('span').textContent = `Like${n.count ? ` (${n.count})` : ''}`;
+        // Refresh the author's badge without discarding an unfinished edit or reply.
+        if (!$app.querySelector('form.reply.inline, form.edit')) await refreshComments();
+      } catch (err) { toast(err.message, 'error'); }
       return;
     }
     const sh = e.target.closest('[data-share-comment]');
@@ -522,7 +540,7 @@ function threadsHtml(cs, ctx) {
 function commentHtml(c, {u, p, blog, canReply, canLike}, replies = null) {
   const likedBy = c.likedBy || [], liked = !!u && likedBy.includes(u.uid), saved = !!u && (u.bookmarkedComments || []).includes(c.id);
   const byAuthor = p && c.authorId !== p.authorId && likedBy.includes(p.authorId);   // the post's author liked this comment
-  const thread = c.parentId || c.id;
+  const thread = replies ? c.id : c.parentId;   // an orphaned reply starts a new thread
   return `<div class="comment${replies ? '' : ' is-reply'}" id="c-${esc(c.id)}">
     <div class="who"><span class="avatar">${esc((c.authorName || '?')[0].toUpperCase())}</span><div><b>${esc(c.authorName)}</b> <span class="when">${fmtDateTime(c.createdAt)}</span>${byAuthor ? `<span class="liked-by">${ICON.heart} Liked by ${esc(p.authorName)}</span>` : ''}</div></div>
     <p class="c-body">${esc(c.body)}${c.editedAt ? ' <span class="edited" title="Edited ' + esc(fmtDateTime(c.editedAt)) + '">(edited)</span>' : ''}</p>
@@ -530,10 +548,11 @@ function commentHtml(c, {u, p, blog, canReply, canLike}, replies = null) {
       <button type="button" class="c-act${liked ? ' on' : ''}" data-like-comment="${esc(c.id)}" aria-pressed="${liked}" ${canLike ? '' : 'disabled'}>${ICON.heart}<span>Like${likedBy.length ? ` (${likedBy.length})` : ''}</span></button>
       ${canReply ? `<button type="button" class="c-act" data-reply-to="${esc(thread)}" data-reply-name="${esc(c.authorName)}">${ICON.comment}<span>Reply${replies?.length ? ` (${replies.length})` : ''}</span></button>` : replies?.length ? `<span class="c-act muted">${ICON.comment}<span>${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}</span></span>` : ''}
       <button type="button" class="c-act star${saved ? ' on' : ''}" data-bookmark-comment="${esc(c.id)}" aria-pressed="${saved}" ${u && !u.preview ? '' : 'disabled'} title="${saved ? 'Bookmarked: find it on your profile' : 'Bookmark this comment'}">${ICON.star}<span>${saved ? 'Saved' : 'Save'}</span></button>
-      <span class="grow"></span>
-      ${u && can(u, 'editComment', c, S) ? `<button type="button" class="c-act" data-edit-comment="${esc(c.id)}">Edit</button>` : ''}
-      ${u && can(u, 'deleteComment', {...c, blogId: p?.blogId}, S) ? `<button type="button" class="c-act danger" data-del-comment="${esc(c.id)}">Delete</button>` : ''}
-      <button type="button" class="c-act" data-share-comment="${esc(c.id)}">${ICON.share}<span>Share</span></button>
+      <div class="c-tools">
+        ${u && can(u, 'editComment', c, S) ? `<button type="button" class="c-act" data-edit-comment="${esc(c.id)}">Edit</button>` : ''}
+        ${u && can(u, 'deleteComment', {...c, blogId: p?.blogId}, S) ? `<button type="button" class="c-act danger" data-del-comment="${esc(c.id)}">Delete</button>` : ''}
+        <button type="button" class="c-act" data-share-comment="${esc(c.id)}">${ICON.share}<span>Share</span></button>
+      </div>
     </div>
     ${replies ? `<div class="reply-slot" data-slot="${esc(c.id)}"></div>${replies.length ? `<div class="replies">${replies.map(r => commentHtml(r, {u, p, blog, canReply, canLike})).join('')}</div>` : ''}` : ''}
   </div>`;
@@ -660,6 +679,16 @@ async function editorView(id, moduleId) {
   $('editor').insertBefore(head, $('editor').querySelector('.surface'));
   const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
   for (const t of [$('title'), $('excerpt')]) { grow(t); t.addEventListener('input', () => grow(t)); t.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (t.id === 'title' ? $('excerpt') : ed).focus(); } }); }
+  // Reflow after rotation, a font load or returning from the detached preview.
+  const fitHead = () => { if (head.isConnected) head.querySelectorAll('textarea').forEach(grow); };
+  let headWidth;
+  const headSize = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === headWidth) return;
+    headWidth = entry.contentRect.width;
+    requestAnimationFrame(fitHead);
+  });
+  headSize.observe(head);
+  document.fonts.ready.then(fitHead);
   $('title').oninput = e => { writingTimer?.activity(); draft.title = e.target.value; touched(); };
   $('excerpt').oninput = e => { writingTimer?.activity(); draft.excerpt = e.target.value; touched(); };
   $('category') && ($('category').onchange = e => { draft.category = e.target.value; touched(); });
@@ -814,7 +843,7 @@ async function editorView(id, moduleId) {
   }
   const leave = e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
   addEventListener('beforeunload', leave);
-  const stop = () => { writingTimer?.stop();clearTimeout(saveTimer); removeEventListener('beforeunload', leave);removeEventListener('pagehide',stop); removeEventListener('routechange', stop); liveView = null; };
+  const stop = () => { headSize.disconnect(); writingTimer?.stop();clearTimeout(saveTimer); removeEventListener('beforeunload', leave);removeEventListener('pagehide',stop); removeEventListener('routechange', stop); liveView = null; };
   addEventListener('routechange', stop);   // in-page anchors (#comments, #fn-3) change the hash, not the route, so they keep the editor
   addEventListener('pagehide',stop);
   if(trackTime)writingTimer=startWritingTimer({uid:u.uid,postId:p.id,moduleId,store,baseSeconds:previousWritingSeconds,isEditing:()=>!!document.getElementById('editor')&&!document.getElementById('sheet')?.open});

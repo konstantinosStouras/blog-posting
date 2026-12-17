@@ -215,6 +215,31 @@ try {
   const postDoc = (await db.collection('posts').get()).docs[0];
   assert.equal(postDoc.data().status,'published');
   assert.ok(!JSON.stringify(postDoc.data()).includes('plan the sections'));
+  // Use the enrolled student's real permission scope for the mobile discussion.
+  const composer = find('#comments > form.reply');
+  for (const text of ['First comment', 'Second comment']) {
+    await composer.locator('textarea').fill(text);
+    await composer.locator('[type=submit]').click();
+    await find('.c-body').filter({hasText:text}).waitFor();
+  }
+  const thread = find('#comment-list > .comment').first();
+  await thread.locator('[data-reply-to]').click();
+  await thread.locator('textarea').fill('Thread reply');
+  await thread.locator('[type=submit]').click();
+  await thread.locator('.is-reply').waitFor();
+  await thread.locator('[data-bookmark-comment]').last().click();
+  await thread.locator('[data-bookmark-comment][aria-pressed=true]').waitFor();
+  await thread.locator('[data-like-comment]').last().click();
+  await thread.locator('[data-like-comment][aria-pressed=true]').waitFor();
+  await thread.locator('[data-edit-comment]').last().click();
+  await thread.locator('form.edit textarea').fill('Updated reply');
+  await thread.locator('form.edit [type=submit]').click();
+  await thread.locator('.is-reply .edited').waitFor();
+  assert.equal(await thread.locator('[data-bookmark-comment]').last().getAttribute('aria-pressed'),'true');
+  await thread.locator('[data-del-comment]').first().click();
+  await find('#comment-count').filter({hasText:'1 comment'}).waitFor();
+  assert.deepEqual((await db.collection('comments').get()).docs.map(d=>d.data().body),['Second comment']);
+  console.log('PASS mobile repeat posting, reply, save, like, edit and scoped thread deletion');
   await page.setViewportSize(desktop);
   await go('/edit/'+postDoc.id);
   await find('#title').fill('An updated post');

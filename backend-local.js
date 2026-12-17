@@ -9,6 +9,7 @@ import {reviewId, reviewerRelease, roundOpen, scheduledYear, scheduledDraw} from
 import {JOIN_CITIES, normalizeCode, isJoinCity, cityLabel, STANDING_EXPIRY} from './invitation-codes.js';
 
 import {gradingKeys} from './ai-providers.js';
+import {can} from './permissions.js';
 import {validateResponse} from './questionnaire-model.js';
 
 const KEY = 'ucd-blog.v2', VIEW = 'ucd-blog.viewAs';
@@ -279,7 +280,11 @@ export const local = {
     const c = {id: newId(), postId, parentId: parentId || '', moduleId: post?.moduleId || '', blogId: post?.blogId || '', body, authorId: user.uid, authorName: user.penName, createdAt: Date.now(), likedBy: []};
     state.comments.push(c); save(); return c;
   },
-  async deleteComment(id) { state.comments = state.comments.filter(c => c.id !== id && c.parentId !== id); save(); },   // a thread goes with its first comment
+  async deleteComment(id, post) {
+    const actor = me();
+    state.comments = state.comments.filter(c => c.postId !== post.id || (c.id !== id && c.parentId !== id) || !can(actor, 'deleteComment', c));
+    save();
+  },
   async editComment(id, body, u) {
     const c = state.comments.find(x => x.id === id); if (!c) throw Error('Comment not found.');
     if (c.authorId !== u.uid) throw Error('You can only edit your own comments.');
