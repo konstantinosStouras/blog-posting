@@ -23,6 +23,7 @@
       "site": "ucd-blog",
       "public": "dist/hosting",
       "predeploy": [
+        "node check-project.mjs",
         "node tools/build-hosting.mjs"
       ],
       "cleanUrls": true,
@@ -52,6 +53,9 @@
     {
       "site": "stouras-ucd-blog",
       "public": "legacy-hosting",
+      "predeploy": [
+        "node check-project.mjs"
+      ],
       "rewrites": [
         {
           "source": "**",
