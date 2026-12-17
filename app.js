@@ -48,6 +48,14 @@ const routes = [
   [/^\/module\/([a-z0-9-]+)$/, moduleRedirect],
   [/^\/modules\/new$/, () => manageModule(null)],
   [/^\/modules\/edit\/([a-z0-9-]+)$/, manageModule],
+  [/^\/blogs\/responses\/([a-z0-9-]+)$/, async id => {
+    const u = user(), modules = (await store.listMyModules()).filter(m=>m.blogId===id && m.teaching);
+    if (!u || !(u.role === 'admin' || (u.role === 'lecturer' && (modules.length || u.managedBlogIds?.includes(id))))) {
+      $app.innerHTML = '<p class="empty">Blog instructor access required.</p>'; return;
+    }
+    const b = await store.getBlog(id,{metadataOnly:true});
+    if (b) await (await import('./questionnaires.js')).showResponses($app,b,modules);
+  }],
   [/^\/modules\/invite\/([a-z0-9-]+)$/, studentInvitationsPage],
   [/^\/invitations$/, () => navigate('/admin/invite', {replace: true})],   // old address: the page lives in the admin area
   [/^\/invite\/([a-zA-Z0-9-]+)(?:\/([a-z]+(?:-[0-9]{3})?))?$/i, (id,code)=>acceptInvitationPage(id,code,'instructor')],
@@ -451,7 +459,15 @@ async function postView(slug, blogId = null) {
     const act = b.dataset.act;
     try {
       if (act === 'delete') { if (!confirm('Delete this post permanently?')) return; try { await store.deletePost(p.id); } catch (err) { return toast(err.message, 'error'); } toast('Post deleted.'); navigate('/'); return; }
-      if (act === 'publish') await store.savePost({...p, status: 'published'}, u);
+      if (act === 'publish') {
+        if (p.status === 'draft' && !can(u,'approve',p,context)) {
+          const current = await store.getQuestionnaires(p.blogId);
+          if (current?.preBlog?.enabled || current?.postBlog?.enabled) {
+            navigate('/edit/' + encodeURIComponent(p.id)); return;
+          }
+        }
+        await store.savePost({...p, status: 'published'}, u);
+      }
       toast('Updated.'); render();
     } catch (err) { toast(err.message, 'error'); }
   };
@@ -503,6 +519,7 @@ const FEATURED_MAX = 800;
 // before a post goes live; Preview shows the post as readers
 // see it on a phone or a desktop, with Share and Done.
 async function editorView(id, moduleId) {
+  const entryRoute = route();
   const u = user();
   if (!u) { $app.innerHTML = `<p class="empty">Log in to write a post.</p>`; if (store.mode === 'firebase') openAuthModal(); return; }
   let p = id ? await store.getPost(id) : null;
@@ -524,6 +541,29 @@ async function editorView(id, moduleId) {
   if (!p && rank(u.role) < 1) {
     const joined = (await store.listMyModules()).some(m=>m.id===moduleId);
     if(!joined){$app.innerHTML=`<p class="empty">Join this module before writing. <a href="/${esc(module.blogId)}">Open the blog</a></p>`;return;}
+  }
+  const studentAuthor = !can(u,'approve',{moduleId,blogId:module.blogId},context);
+  async function beforeWriting(current, showCanvas) {
+    if (!current?.preBlog?.enabled || (!u.preview && await store.hasResponse(module.blogId,'preBlog'))) return true;
+    if (showCanvas) {
+      liveView = 'questionnaire';
+      renderHeader(route(),blog);
+      await blogCanvas(module.blogId,blog);
+    }
+    const {askQuestionnaire} = await import('./questionnaires.js');
+    if (showCanvas && route() !== entryRoute) return false;
+    const confirmed = await askQuestionnaire('preBlog',current.preBlog,
+      u.preview ? null : data=>store.submitPreBlog(moduleId,module.blogId,data),'Submit and start writing');
+    return confirmed || !!u.preview;
+  }
+  if (studentAuthor && (!p || p.status === 'draft')) {
+    const current = await store.getQuestionnaires(module.blogId,['preBlog']);
+    if (!current || !await beforeWriting(current,true)) {
+      if (route() === entryRoute) navigate('/'+module.blogId,{replace:true});
+      return;
+    }
+    if (route() !== entryRoute) return;
+    if (liveView === 'questionnaire') renderHeader();
   }
   p = p || {moduleId, title: '', body: '', category: '', organisation: '', industries: [], tags: [], featuredImage: '', status: 'draft', excerpt: ''};
   const draft = {...p, title: p.title === 'Untitled draft' ? '' : (p.title || ''), tags: [...(p.tags || [])], industries: (p.industries || []).filter(s => INDUSTRIES.some(i => i.slug === s))};   // the placeholder title is for the database only
@@ -615,8 +655,16 @@ async function editorView(id, moduleId) {
   $('remove-image').onclick = () => { draft.featuredImage = ''; $('thumb').hidden = true; $('remove-image').hidden = true; touched(); };
   $('continue').onclick = $('details').onclick = () => { writingTimer?.pause(); updateMeter(); $('status-line').textContent = ''; $('sheet').showModal(); };
   const settle = async () => { clearTimeout(saveTimer); while (saving) await new Promise(r => setTimeout(r, 100)); };
-  $('save-draft').onclick = () => { const wasLive = draft.status === 'published'; settle().then(() => save(draft.status === 'pending' ? 'pending' : 'draft')).then(ok => { if (ok) { $('sheet').close(); toast(wasLive ? 'Saved as a draft; the post is no longer public.' : 'Draft saved.'); } }); };
-  $('publish').onclick = () => {
+  $('save-draft').onclick = async () => {
+    const wasLive = draft.status === 'published', sheet = $('sheet');
+    await settle();
+    if (!await save(draft.status === 'pending' ? 'pending' : 'draft') || !sheet.isConnected) return;
+    sheet.close();
+    toast(wasLive ? 'Saved as a draft. The post is no longer public.' : 'Draft saved.');
+    // Returning an older publication to draft can make a new pre-blog form apply.
+    if (wasLive && studentAuthor) render();
+  };
+  $('publish').onclick = async () => {
     const words = wordCount(draft.body);
     if (!draft.title.trim()) return problem('Give your post a title first.', 'title');
     if (!draft.featuredImage) return problem('Upload a featured image for your post\'s card on the blog.', 'pick-image');
@@ -626,7 +674,38 @@ async function editorView(id, moduleId) {
     if (!draft.tags.length) return problem('Add at least one tag so readers can find your post.', 'tags');
     if (blog.minWords && words < blog.minWords * 0.5 && draft.status !== 'published' && !confirm(`Your post has only ${words} words; the target is ${blog.minWords}–${blog.maxWords}. Publish anyway?`)) return;
     const wasLive = draft.status === 'published';
-    settle().then(() => save(needsReview ? 'pending' : 'published')).then(ok => { if (!ok) return; $('sheet').close(); if (draft.status === 'published') { toast(wasLive ? 'Updated.' : 'Published! Your post is live.'); navigate(postPath(draft)); } else { toast('Submitted for review.'); navigate('/mine'); } });
+    const sheet = $('sheet'), publish = $('publish'), saveDraft = $('save-draft');
+    const status = needsReview ? 'pending' : 'published';
+    publish.disabled = saveDraft.disabled = true;
+    try {
+      await settle();
+      const current = studentAuthor && draft.status === 'draft' ? await store.getQuestionnaires(module.blogId) : null;
+      if (!sheet.open) return;
+      if (current && !await beforeWriting(current,false)) return;
+      const askPost = current?.postBlog?.enabled && (u.preview || !await store.hasResponse(module.blogId,'postBlog'));
+      if (!sheet.open) return;
+      if (askPost) {
+        // Keep the draft safe if the student cancels or the final batch fails.
+        if (!u.preview && (dirty || !draft.createdAt && !draft.updatedAt) && !await save('draft')) return;
+        const {askQuestionnaire} = await import('./questionnaires.js');
+        if (!sheet.open) return;
+        const ok = await askQuestionnaire('postBlog',current.postBlog,
+          u.preview ? null : data=>save(status,false,data), needsReview ? 'Submit answers and post for review' : 'Submit answers and publish');
+        if (!ok) return;
+      } else if (!await save(status)) return;
+      if (!sheet.isConnected) return;
+      sheet.close();
+      if (draft.status === 'published') { toast(wasLive ? 'Updated.' : 'Published! Your post is live.'); navigate(postPath(draft)); }
+      else { toast('Submitted for review.'); navigate('/mine'); }
+    } catch (error) {
+      if (sheet.isConnected) problem(error.message);
+    } finally {
+      publish.disabled = saveDraft.disabled = false;
+      if (dirty && draft.status !== 'published' && sheet.isConnected) {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(()=>save(draft.status === 'pending' ? 'pending' : 'draft',true),2000);
+      }
+    }
   };
   $('preview').onclick = () => showPreview();
   // Post info (characters, words, sentences, reading and speaking time), as on Substack.
@@ -660,7 +739,8 @@ async function editorView(id, moduleId) {
     }
   }
   updateMeter();
-  async function save(status, quiet = false) {
+  async function save(status, quiet = false, postResponse) {
+    if (postResponse && saving) throw Error('A save is in progress. Please try again.');
     if (saving) { pendingStatus = status; return false; }   // queued: runs as soon as the current save lands
     saving = true; chip('saving', 'Saving…');
     writingTimer?.sample();
@@ -668,7 +748,7 @@ async function editorView(id, moduleId) {
     const rev = revision; let ok = false;
     try {
       if ((draft.featuredImage || '').length > 160000) { try { draft.featuredImage = await shrinkImage(draft.featuredImage, FEATURED_MAX); if ($('thumb')) $('thumb').src = draft.featuredImage; } catch {} }   // a full-size image from before the card-only change shrinks on its next save
-      const saved = await store.savePost({...draft, id: p.id, status, title: draft.title.trim() || 'Untitled draft', excerpt: (draft.excerpt || '').trim()}, u);
+      const saved = await store.savePost({...draft, id: p.id, status, title: draft.title.trim() || 'Untitled draft', excerpt: (draft.excerpt || '').trim()}, u, postResponse);
       p = saved; Object.assign(draft, {id: saved.id, slug: saved.slug, status: saved.status, publishedAt: saved.publishedAt, updatedAt: saved.updatedAt, blogId: saved.blogId, academicYear: saved.academicYear}); if (revision === rev) dirty = false; ok = true;
       chip(status === 'published' ? 'published' : 'saved', status === 'published' ? 'Published' : status === 'pending' ? 'Submitted' : 'Saved');
       if (liveView !== 'editor') return ok;   // the save landed after the writer was left: nothing to repaint, and never rewrite another page's URL
@@ -677,7 +757,12 @@ async function editorView(id, moduleId) {
       if ($('publish')) $('publish').textContent = draft.status === 'published' ? 'Update post' : needsReview ? 'Submit for review' : 'Publish';
       if ($('save-draft')) $('save-draft').textContent = draft.status === 'published' ? 'Unpublish to draft' : 'Save draft';
       if (revision !== rev) { chip('unsaved', 'Unsaved'); if (draft.status !== 'published') { clearTimeout(saveTimer); saveTimer = setTimeout(() => save(draft.status === 'pending' ? 'pending' : 'draft', true), 1500); } }
-    } catch (e) { chip('error', 'Not saved'); toast(e.message, 'error'); }
+    } catch (e) {
+      chip('error', 'Not saved');
+      if (postResponse) throw e;
+      if (!quiet && $('status-line')) $('status-line').textContent = e.message;
+      toast(e.message, 'error');
+    }
     finally { saving = false; }
     if (pendingStatus) { const next = pendingStatus; pendingStatus = null; return save(next, true); }
     return ok;

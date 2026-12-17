@@ -20,7 +20,7 @@ export async function initStore() {
 // previewed person would have, which is what steers the home page and the writer.
 let preview = null;
 export const setStorePreview = p => { preview = p; access = null; };
-const WRITES = new Set(['register', 'completeRegistration', 'saveBlog', 'saveModule', 'deleteModule', 'joinModule', 'createModuleInvite', 'revokeModuleInvite', 'createTeacherInvite', 'revokeTeacherInvite', 'acceptTeacherInvite',
+const WRITES = new Set(['register', 'completeRegistration', 'saveBlog', 'saveModule', 'submitPreBlog', 'deleteModule', 'joinModule', 'createModuleInvite', 'revokeModuleInvite', 'createTeacherInvite', 'revokeTeacherInvite', 'acceptTeacherInvite',
   'editComment', 'saveWritingHistory', 'savePost', 'deletePost', 'deletePosts', 'slimPosts', 'votePoll', 'setPostLike', 'toggleCommentLike', 'toggleBookmark', 'addComment', 'deleteComment', 'saveGraderConfig', 'saveAiReview', 'savePeerRound', 'assignPeerReviews', 'submitPeerReview', 'savePeerReview', 'deletePeerRound', 'savePeerReviewerNote', 'releasePeerSummaries', 'savePeerPrompts', 'saveProfile', 'setInstructorGrant', 'setRole', 'removeMember', 'deleteModuleInvite', 'deleteTeacherInvite', 'deleteAccount', 'updateFeedback', 'deleteFeedback', 'saveSettings', 'resetDemo']);
 const scopeModules = (rows, p) => p.kind === 'student' ? rows.filter(m => m.id === p.moduleId).map(m => ({...m, teaching: false})) : rows.filter(m => (m.teacherIds || []).includes(p.uid)).map(m => ({...m, teaching: true}));
 // Who may read what. Signed out: every blog's canvas (its title, description and the modules
@@ -60,6 +60,8 @@ const readsPost = (a, p) => !!p && (p.status === 'published' || (!a.visitor && (
 const SCOPED = {
   listModules: (rows,a) => rows.filter(m=>a.modules.has(m.id) || a.ownedBlogs.has(m.blogId)),
   getModule: (m,a) => m && (a.modules.has(m.id) || a.ownedBlogs.has(m.blogId)) ? m : null,
+  getQuestionnaires: (forms,a,[bid]) => a.blogs.has(bid) ? forms : {},
+  listResponses: (rows,a,[bid]) => a.ownedBlogs.has(bid) ? rows : rows.filter(r=>a.taught?.has(r.moduleId)),
   getBlog: (b,a) => {
     if (!b || a.blogs.has(b.id)) return b;
     const {brief,...publicBlog} = b;

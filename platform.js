@@ -74,7 +74,7 @@ export async function myModules(target = app, embedded = false) {
   }
   const teaching = mine.filter(isTeaching), byBlog = new Map();
   for (const m of teaching) (byBlog.get(m.blogId || '') || byBlog.set(m.blogId || '', []).get(m.blogId || '')).push(m);
-  const section = (blogId, ms) => { const b = blogOf(blogId); return `<section class="blog-group"><h2 class="group-title">${b ? `<a href="/${esc(b.id)}">${esc(b.title)}</a>` : 'Modules without a blog'}</h2>${b ? `<p class="actions small"><a href="/blogs/edit/${esc(b.id)}">Blog settings</a><a href="/${esc(b.id)}/brief">Brief</a><a href="/instructor?blog=${esc(b.id)}#posts">Review posts</a><button class="linkish" data-copy="${esc(blogUrl(b.id))}">Copy public link</button></p>` : '<p class="muted small">Open each module’s settings to attach it to a blog.</p>'}
+  const section = (blogId, ms) => { const b = blogOf(blogId); return `<section class="blog-group"><h2 class="group-title">${b ? `<a href="/${esc(b.id)}">${esc(b.title)}</a>` : 'Modules without a blog'}</h2>${b ? `<p class="actions small"><a href="/blogs/edit/${esc(b.id)}">Blog settings</a><a href="/blogs/responses/${esc(b.id)}">Questionnaire responses</a><a href="/${esc(b.id)}/brief">Brief</a><a href="/instructor?blog=${esc(b.id)}#posts">Review posts</a><button class="linkish" data-copy="${esc(blogUrl(b.id))}">Copy public link</button></p>` : '<p class="muted small">Open each module’s settings to attach it to a blog.</p>'}
     <table class="list"><thead><tr><th>Module</th><th>Deadline</th><th>Submissions</th><th></th></tr></thead><tbody>${ms.map(m => `<tr><td><b>${esc(m.code || '')}</b> ${esc(m.title)}</td><td>${m.deadline ? fmtDeadline(m.deadline) : '—'}</td><td>${m.submissionsOpen === false ? 'Closed' : 'Open'}${m.requireApproval ? ' · approval' : ''}</td><td class="actions"><a href="/modules/edit/${esc(m.id)}">Settings</a><a href="/modules/invite/${esc(m.id)}">Invite students</a><a href="/instructor?module=${esc(m.id)}#roster">Roster</a><a href="/instructor?module=${esc(m.id)}#posts">Posts</a><button class="linkish danger" data-delete-module="${esc(m.id)}" data-label="${esc(moduleLabel(m))}" title="Delete this module and its roster">Delete</button></td></tr>`).join('')}</tbody></table></section>`; };
   target.innerHTML = `${pageHead(embedded ? 'Manage modules' : 'My modules', 'Your teaching modules, grouped by the blog they write on.', embedded)}
     <p class="actions"><a class="btn primary" href="/modules/new">Create module</a><a class="btn" href="/blogs">Explore blogs</a><a class="btn" href="/instructor">Instructor area</a>${u.role === 'admin' ? '<a class="btn" href="/admin/invite">Invite instructor</a>' : ''}</p>
@@ -276,16 +276,16 @@ export async function manageModule(id) {
     try { await store.deleteModule(m.id); toast('Module deleted.'); navigate('/my-modules'); }
     catch (err) { app.querySelector('#delete-msg').textContent = err.message; e.target.disabled = false; }
   });
-  const form = app.querySelector('form'), modeInputs = [...form.querySelectorAll('[name=blogMode]')];
+  const form = app.querySelector('#module-form'), modeInputs = [...form.querySelectorAll('[name=blogMode]')];
   const sync = () => { const mode = form.querySelector('[name=blogMode]:checked')?.value || 'new'; form.querySelector('.new-blog').hidden = mode !== 'new'; const sel = form.querySelector('[name=blogId]'); if (sel) sel.closest('label').hidden = mode !== 'existing'; };
   modeInputs.forEach(i => i.onchange = sync); sync();
   const blogTitle = form.elements.namedItem('blogTitle'), blogUrlInput = form.elements.namedItem('blogUrl');
   blogTitle.addEventListener('input', () => { if (!blogUrlInput.dataset.edited) blogUrlInput.value = slugify(blogTitle.value).slice(0, 80); });
   blogUrlInput.addEventListener('input', () => blogUrlInput.dataset.edited = 'true');
   form.onsubmit = async e => {
-    e.preventDefault(); const d = Object.fromEntries(new FormData(form)), button = form.querySelector('button'); button.disabled = true;
+    e.preventDefault(); const d = Object.fromEntries(new FormData(form)), button = form.querySelector('.actions .primary'); button.disabled = true;
     try {
-      const data = {id: m?.id, title: d.title, code: d.code, description: d.description, deadline: readDeadline(d, 'deadline', m?.deadline), brightspaceUrl: d.brightspaceUrl || '', submissionsOpen: !!d.submissionsOpen, requireApproval: false};   // posts go live when a student publishes; there is no moderation step
+      const data = {id: m?.id, title: d.title, code: d.code, description: d.description, deadline: readDeadline(d, 'deadline', m?.deadline), brightspaceUrl: d.brightspaceUrl || '', submissionsOpen: !!d.submissionsOpen, requireApproval: !!m?.requireApproval};
       if (peerAllowed) { data.peerReview = !!d.peerReview; data.peerDeadline = readDeadline(d, 'peerDeadline', m?.peerDeadline); }
       if (data.peerReview && !data.deadline) throw Error('Set the writing deadline for the automatic draw.');
       if (data.peerReview && data.peerDeadline && deadlineAt(data.peerDeadline) <= deadlineAt(data.deadline)) throw Error('Choose a review deadline after the writing deadline.');
@@ -304,10 +304,11 @@ export async function manageBlog(id) {
   const [b, modules] = await Promise.all([store.getBlog(id), store.listModules()]);
   if (!b || !instructs(u, b)) { app.innerHTML = '<p class="empty">Only this blog’s instructor can change its settings.</p>'; return; }
   const lines = arr => (arr || []).join('\n');
-  app.innerHTML = `<div class="guide blog-settings"><p class="page-sub crumb"><a href="/${esc(id)}">${esc(b.title)}</a></p><h1 class="page-title">Blog settings</h1><p class="page-sub">What every module writing on this blog shares: the brief, the categories, the word target and the comments policy. Public link: <a href="${esc(blogUrl(id))}">${esc(blogUrl(id))}</a></p>
+  app.innerHTML = `<div class="guide blog-settings"><p class="page-sub crumb"><a href="/${esc(id)}">${esc(b.title)}</a></p><h1 class="page-title">Blog settings</h1><p class="page-sub">What every module writing on this blog shares: the brief, the questionnaires, the categories, the word target and the comments policy. Public link: <a href="${esc(blogUrl(id))}">${esc(blogUrl(id))}</a></p>
     <form class="settings-form" id="blog-form">
     <label class="field">Blog title<input name="title" required maxlength="160" value="${esc(b.title)}"></label>
     <label class="field">Description (shown above the canvas)<textarea name="description" maxlength="1200" rows="3">${esc(b.description || '')}</textarea></label>
+    <section id="questionnaires"></section>
     <div class="field brief-field"><span class="field-label">The brief (shown on “The brief” and linked from the editor)</span>
       <div class="brief-editor" id="settings-brief-editor"></div>
       <p class="hint">Use <code>/thisYear</code>, <code>/wordTarget</code> and <code>/blogTitle</code> for values that update automatically. Choose <b>Save blog</b> to save your edits.</p></div>
@@ -325,8 +326,9 @@ export async function manageBlog(id) {
     <h2 class="page-title" style="font-size:20px;margin-top:30px">Modules writing on this blog</h2>
     ${modules.filter(m => m.blogId === id).map(m => `<p>${esc(moduleLabel(m))}${instructs(u, m) ? ` · <a href="/modules/edit/${esc(m.id)}">Settings</a> · <a href="/modules/invite/${esc(m.id)}">Invite students</a>` : ''}</p>`).join('') || '<p class="muted">None yet. <a href="/modules/new">Create a module</a> and choose this blog.</p>'}</div>`;
   const host = app.querySelector('#settings-brief-editor');
-  const [{mountEditor}, {briefTooLong}] = await Promise.all([import('./editor.js'), import('./brief-editor.js')]);
+  const [{mountEditor}, {briefTooLong}, {mountQuestionnaires}, forms] = await Promise.all([import('./editor.js'), import('./brief-editor.js'), import('./questionnaires.js'), store.getQuestionnaires(id)]);
   if (!host.isConnected) return;
+  const questionnaireSettings = mountQuestionnaires(app.querySelector('#blog-form'), {...b,...forms});
   const editor = mountEditor(host, {html: b.brief || '', placeholder: 'Write the assignment brief…'});
   const surface = host.querySelector('.surface');
   surface.setAttribute('role', 'textbox');
@@ -338,7 +340,7 @@ export async function manageBlog(id) {
       const brief = editor.getHTML(), problem = briefTooLong(brief);
       if (problem) throw Error(problem);
       if (+d.minWords > +d.maxWords && +d.maxWords > 0) throw Error('The minimum word count cannot exceed the maximum.');
-      await store.saveBlog({id, title: d.title.trim(), description: d.description.trim(), brief, categoryLabel: d.categoryLabel.trim() || 'Category', organisationLabel: d.organisationLabel.trim(), minWords: +d.minWords || 0, maxWords: +d.maxWords || 0, outline: d.outline, allowComments: !!d.allowComments, replyRules: d.replyRules.trim(),
+      await store.saveBlog({id, questionnaires:questionnaireSettings(), title: d.title.trim(), description: d.description.trim(), brief, categoryLabel: d.categoryLabel.trim() || 'Category', organisationLabel: d.organisationLabel.trim(), minWords: +d.minWords || 0, maxWords: +d.maxWords || 0, outline: d.outline, allowComments: !!d.allowComments, replyRules: d.replyRules.trim(),
         categories: d.categories.split('\n').map(l => l.split('|')).filter(a => a[0]?.trim()).map(a => ({slug: slugify(a[0]), name: (a[1] || a[0]).trim()})).slice(0, 30),
         checklist: d.checklist.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 12)});
       toast('Blog saved.'); navigate('/' + id);

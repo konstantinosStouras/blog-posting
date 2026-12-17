@@ -2,7 +2,7 @@ import {before,after,beforeEach,test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
-import {doc,setDoc,getDoc,getDocs,collection,collectionGroup,query,where,updateDoc,deleteDoc,writeBatch,arrayUnion,arrayRemove} from 'firebase/firestore';
+import {doc,setDoc,getDoc,getDocs,collection,collectionGroup,query,where,updateDoc,deleteDoc,writeBatch,arrayUnion,arrayRemove,serverTimestamp} from 'firebase/firestore';
 let env;
 const time=Date.now();
 const profile=(email='student@ucdconnect.ie')=>({firstName:'Student',lastName:'Example',penName:'quiet-heron-482',studentId:'12345678',contactEmail:email,affiliation:'Example University',registrationKind:'student'});
@@ -59,6 +59,156 @@ beforeEach(async()=>{
   }))b.set(doc(d,path),data);
   await b.commit();
  });
+});
+const form = {enabled:true, questions:[{prompt:'Why?',choices:''},{prompt:'Would you recommend it?',choices:'Yes\nNo'}]};
+const modulePath = 'modules/one', answersPath = 'blogs/pm/questionnaireResponses';
+function configure(d,{preBlog,postBlog,...settings},mid=modulePath) {
+ const b=writeBatch(d);
+ if (Object.keys(settings).length) b.set(doc(d,mid),settings,{merge:true});
+ for (const [phase,config] of Object.entries({preBlog,postBlog}))
+   if (config) b.set(doc(d,'blogs/pm/questionnaires/'+phase),config);
+ return b.commit();
+}
+const response = (phase='preBlog') => ({phase,moduleId:'one',uid:'student',createdAt:serverTimestamp(),questions:form.questions,answers:['A\nreason','Yes'],postId:phase==='postBlog'?'draft':''});
+function submit(d, row, publish, bid='pm') {
+ const b=writeBatch(d);
+ b.set(doc(d,'blogs/'+bid+'/questionnaireResponses/'+row.phase+'_'+row.uid),row);
+ if (publish) {
+  b.set(doc(d,'posts/'+row.postId),publish);
+  b.set(doc(d,'posts/'+row.postId+'/content/body'),{body:'Final text'});
+ }
+ return b.commit();
+}
+test('questionnaires enforce both steps on drafts, body writes, new posts and atomic publication',async()=>{
+ const t=db('teacher-one'), d=db('student');
+ await assertSucceeds(configure(t,{preBlog:form,postBlog:form}));
+ await assertFails(setDoc(doc(d,'posts/new'),post()));
+ await assertFails(updateDoc(doc(d,'posts/draft'),{title:'Bypass'}));
+ await assertFails(setDoc(doc(d,'posts/draft/content/body'),{body:'Bypass'}));
+ await assertSucceeds(updateDoc(doc(d,'posts/published'),{title:'Existing post'}));
+ await assertFails(submit(d,response('postBlog'),post('one','student','published')));
+ await assertFails(submit(d,response(),null,'ops'));
+ await assertSucceeds(submit(d,response()));
+ await assertSucceeds(setDoc(doc(d,'posts/new'),post()));
+ await assertSucceeds(setDoc(doc(d,'posts/draft/content/body'),{body:'OK'}));
+ await assertFails(updateDoc(doc(d,'posts/draft'),{status:'pending'}));
+ await assertFails(setDoc(doc(d,'posts/direct'),post('one','student','published')));
+ await assertFails(submit(d,response('postBlog')));
+ await assertFails(submit(d,{...response('postBlog'),postId:'published'}));
+ await assertFails(submit(d,response('postBlog'),post()));
+ await assertFails(submit(d,{...response('postBlog'),answers:['changed','Maybe']},post('one','student','published')));
+ assert.equal((await getDoc(doc(d,'posts/draft'))).data().status,'draft');
+ await assertSucceeds(submit(d,response('postBlog'),post('one','student','published')));
+ await assertSucceeds(updateDoc(doc(d,'posts/draft'),{title:'After publication'}));
+ await assertSucceeds(configure(t,{preBlog:{...form,questions:[{prompt:'New?',choices:''}]},postBlog:{...form,enabled:false}}));
+ assert.deepEqual((await getDoc(doc(t,answersPath+'/preBlog_student'))).data().questions,form.questions);
+ await assertFails(deleteDoc(doc(t,'blogs/pm/questionnaires/preBlog')));
+});
+test('enabling questionnaires keeps older published posts editable and allows returning them to drafts',async()=>{
+ const d=db('student');
+ await configure(db('teacher-one'),{preBlog:form,postBlog:form});
+ const body=doc(d,'posts/published/content/body'), published=doc(d,'posts/published');
+ await assertSucceeds(setDoc(body,{body:'Revised'}));
+ const batch=writeBatch(d);
+ batch.update(published,{status:'draft'});
+ batch.set(body,{body:'Unpublished'});
+ await assertSucceeds(batch.commit());
+ await assertFails(setDoc(body,{body:'Draft without pre-blog confirmation'}));
+ await assertFails(updateDoc(published,{status:'published'}));
+});
+test('questionnaire responses are private, verified, module-specific and immutable',async()=>{
+ const t=db('teacher-one'),d=db('student'),other=db('teacher-two'),guest=env.unauthenticatedContext().firestore();
+ await assertFails(configure(other,{preBlog:form}));
+ await assertFails(configure(d,{preBlog:form}));
+ await assertFails(submit(d,response()));
+ await assertSucceeds(configure(t,{preBlog:form}));
+ await assertFails(submit(db('student','student@ucd.ie',false),response()));
+ await assertFails(submit(db('peer'),{...response(),uid:'peer'}));
+ await assertFails(submit(d,{...response(),uid:'peer'}));
+ await assertFails(submit(d,{...response(),moduleId:'three'}));
+ for (const patch of [{createdAt:time},{phase:'other'},{postId:'draft'},{questions:[]},{extra:true},{answers:['missing']},{answers:[' ','Yes']},{answers:[2,'Yes']},{answers:['x'.repeat(4001),'Yes']},{answers:['text','maybe']}])
+  await assertFails(submit(d,{...response(),...patch}));
+ await assertSucceeds(submit(d,response()));
+ await assertFails(submit(d,response()));
+ const path = answersPath+'/preBlog_student';
+ for (const caller of [guest,db('peer'),other,d]) await assertFails(getDocs(collection(caller,answersPath)));
+ for (const caller of [guest,db('peer'),other]) await assertFails(getDoc(doc(caller,path)));
+ for (const caller of [t,db('admin','kstouras@gmail.com')]) await assertSucceeds(getDocs(collection(caller,answersPath)));
+ await assertSucceeds(getDoc(doc(d,path)));
+ for (const caller of [t,d]) {
+  await assertFails(updateDoc(doc(caller,path),{answers:['changed','No']}));
+  await assertFails(deleteDoc(doc(caller,path)));
+ }
+});
+test('questionnaires allow post-only review submissions and reject closed modules',async()=>{
+ const t=db('teacher-one'), d=db('student');
+ await assertSucceeds(configure(t,{postBlog:form,requireApproval:true}));
+ await assertSucceeds(setDoc(doc(d,'posts/new'),post()));
+ const row={...response('postBlog'),postId:'another'};
+ await assertFails(submit(d,row,post('one','student','published')));
+ await assertSucceeds(submit(d,row,post('one','student','pending')));
+ await assertSucceeds(configure(t,{submissionsOpen:false,preBlog:form}));
+ await assertFails(submit(d,response()));
+});
+test('questionnaires validate settings and accept the maximum form on a new module and an existing module',async()=>{
+ const t=db('teacher-one'),d=db('student');
+ for (const questions of [[],[{prompt:' ',choices:''}],[{prompt:'A',choices:'single'}],Array(17).fill(form.questions[0]),[{prompt:'Q',choices:[],admin:true}]])
+  await assertFails(configure(t,{preBlog:{enabled:true,questions}}));
+ const full={enabled:true,questions:Array(16).fill({prompt:'Q'.repeat(3000),section:'A'.repeat(400),choices:Array.from({length:10},(_,i)=>String(i).repeat(100)).join('\n')})};
+ await assertSucceeds(configure(t,{...mod('teacher-one'),preBlog:full,postBlog:full},'modules/test-new'));
+ await assertSucceeds(configure(t,{...mod('teacher-one'),preBlog:full,postBlog:full}));
+ await assertSucceeds(submit(d,{...response(),questions:full.questions,answers:Array(16).fill('1'.repeat(100))}));
+ await assertSucceeds(submit(d,{...response('postBlog'),questions:full.questions,answers:Array(16).fill('2'.repeat(100))},post('one','student','published')));
+});
+test('all 16 written answers survive publication at the text limit',async()=>{
+ const d=db('student'),t=db('teacher-one');
+ const questions=Array.from({length:16},(_,i)=>({prompt:'Question '+i,choices:''}));
+ const answers=questions.map((_,i)=>String(i).padEnd(4000,'x'));
+ await configure(t,{preBlog:{enabled:true,questions},postBlog:{enabled:true,questions}});
+ await assertSucceeds(submit(d,{...response(),questions,answers}));
+ await assertSucceeds(submit(d,{...response('postBlog'),questions,answers},post('one','student','published')));
+ for (const phase of ['preBlog','postBlog'])
+   assert.deepEqual((await getDoc(doc(t,answersPath+'/'+phase+'_student'))).data().answers,answers);
+});
+test('every answer is required for both forms, including on stale clients and atomic publication',async()=>{
+ const t=db('teacher-one'),d=db('student');
+ await assertFails(configure(t,{preBlog:{...form,optional:true}}));
+ await configure(t,{preBlog:form,postBlog:form});
+ const publish=post('one','student','published');
+ for (const phase of ['preBlog','postBlog']) {
+  const submitted=phase==='postBlog'?publish:null;
+  for (const answers of [['','Yes'],['full',''],[' \n\t','Yes'],['\u200B','Yes'],['\u00a0','No'],['full'],['full','Yes','extra']])
+   await assertFails(submit(d,{...response(phase),answers},submitted));
+  await assertFails(submit(d,{...response(phase),optional:true},submitted));
+  await assertFails(submit(d,{...response(phase),introduction:'stale'},submitted));
+  assert.equal((await getDoc(doc(d,'posts/draft'))).data().status,'draft');
+  assert.equal((await getDoc(doc(d,answersPath+'/'+phase+'_student'))).exists(),false);
+  await assertSucceeds(submit(d,response(phase),submitted));
+  assert.deepEqual((await getDoc(doc(t,answersPath+'/'+phase+'_student'))).data().answers,response(phase).answers);
+ }
+});
+test('sharing a blog shares its questionnaires and completion, but another blog is independent',async()=>{
+ const d=db('student'),t=db('teacher-one');
+ await configure(t,{preBlog:form,postBlog:form});
+ await env.withSecurityRulesDisabled(async c=>{
+  const b=c.firestore();
+  await setDoc(doc(b,'modules/three/members/student'),member());
+  await setDoc(doc(b,'modules/two/members/student'),member());
+  await setDoc(doc(b,'blogs/ops/members/student'),{uid:'student',moduleId:'two',joinedAt:time});
+  await setDoc(doc(b,'blogs/ops/questionnaires/preBlog'),form);
+ });
+ await assertFails(setDoc(doc(d,'posts/second'),post('three')));
+ await assertSucceeds(submit(d,response()));
+ await assertSucceeds(setDoc(doc(d,'posts/second'),post('three')));
+ await assertFails(submit(d,{...response(),moduleId:'three'}));
+ await assertFails(setDoc(doc(d,'posts/third'),post('two','student','draft','ops')));
+ await assertFails(submit(d,response(),null,'ops'));
+ await assertSucceeds(submit(d,{...response(),moduleId:'two'},null,'ops'));
+ await assertSucceeds(submit(d,response('postBlog'),post('one','student','published')));
+ await assertSucceeds(updateDoc(doc(d,'posts/second'),{status:'published'}));
+ await assertSucceeds(deleteDoc(doc(t,'modules/three')));
+ await assertSucceeds(getDoc(doc(t,'blogs/pm/questionnaires/preBlog')));
+ await assertSucceeds(getDoc(doc(t,answersPath+'/postBlog_student')));
 });
 test('session history is write-only for its student and readable only by admin or module instructor',async()=>{
  const d=db('student','student@ucdconnect.ie'),row={uid:'student',postId:'draft',moduleId:'one',seconds:0,startedAt:Date.now()-10000,lastActivityAt:Date.now()-10000,lastRecordedAt:Date.now()-10000};

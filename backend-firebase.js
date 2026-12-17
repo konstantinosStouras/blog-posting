@@ -21,6 +21,7 @@ import {randomAlias} from './aliases.js';
 import {reviewId, reviewerRelease} from './peer-review-model.js';
 
 import {gradingKeys} from './ai-providers.js';
+import {phases, responseId, validateResponse} from './questionnaire-model.js';
 
 const V = '13.0.0', cdn = m => `https://www.gstatic.com/firebasejs/${V}/firebase-${m}.js`;
 let app, auth, db, A, F, user = null, profile = null, role = 'student', settings = {...DEFAULT_SETTINGS};
@@ -105,6 +106,14 @@ const norm = d => { const o = {id: d.id, ...d.data()}; for (const k of ['created
 // carry body in their record until they are saved again or slimmed (slimPosts).
 const TEXT_MAX = 8000;
 const bodyRef = id => F.doc(db, 'posts', id, 'content', 'body');
+const responses = bid => F.collection(db,'blogs',bid,'questionnaireResponses');
+const formRef = (bid,phase) => F.doc(db,'blogs',bid,'questionnaires',phase);
+async function addResponse(batch, mid, bid, phase, data, postId = '') {
+  const snapshot = await getDoc(formRef(bid,phase));
+  const row = validateResponse({[phase]:snapshot.data()}, phase, data);
+  const uid = user.uid;
+  batch.set(F.doc(responses(bid),responseId(phase,uid)), {...row,uid,moduleId:mid,postId,createdAt:F.serverTimestamp()});
+}
 async function withBody(p) { if (!p || typeof p.body === 'string') return p; const s = await getDoc(bodyRef(p.id)); return {...p, body: s.exists() ? s.data().body || '' : ''}; }
 async function withBrief(blog) {
   if (!blog) return null;
@@ -354,6 +363,11 @@ export const firebase = {
     try { const s = await getDoc(F.doc(db,'modules',id)); return s.exists() ? norm(s) : null; }
     catch(e) { if(e.code === 'permission-denied') return null; throw e; }
   },
+  // Bypass the navigation cache at questionnaire boundaries.
+  async getQuestionnaires(id, fields = phases) {
+    const forms = await Promise.all(fields.map(phase => getDoc(formRef(id,phase))));
+    return Object.fromEntries(forms.map(s=>[s.id,s.data()]));
+  },
   async listBlogs({metadataOnly = false} = {}) {
     const owned = await ownedRows('blogs');
     const ids = new Set((await this.listMyModules()).map(m=>m.blogId).filter(Boolean));
@@ -385,9 +399,10 @@ export const firebase = {
     doc.title = String(doc.title || '').trim(); doc.description = String(doc.description || '').trim();
     doc.teacherIds = existing?.teacherIds || [user.uid]; doc.createdBy = existing?.createdBy || user.uid; doc.createdAt = existing?.createdAt || now;
     if (!doc.title) throw Error('Enter a blog title.');
-    const {brief, ...metadata} = doc;
+    const {brief, questionnaires, ...metadata} = doc;
     const batch = F.writeBatch(db);
     batch.set(F.doc(db, 'blogs', id), metadata);
+    for (const phase of phases) if (questionnaires?.[phase]) batch.set(formRef(id,phase),questionnaires[phase]);
     if (brief || data.brief === '') batch.set(F.doc(db, 'blogs', id, 'private', 'brief'), {brief: brief || ''});
     await batch.commit();
     await refreshManaged(this); notify(); return {id, ...doc};
@@ -612,10 +627,23 @@ export const firebase = {
     const s = await getDocs(F.query(col, bySlug, F.where('status', '==', 'published'), F.limit(1)));
     return s.empty ? null : norm(s.docs[0]);
   },
-  async savePost(post, u) {
+  async hasResponse(bid, phase) {
+    return (await getDoc(F.doc(responses(bid),responseId(phase,user.uid)))).exists();
+  },
+  async submitPreBlog(mid, bid, data) {
+    const batch = F.writeBatch(db);
+    await addResponse(batch,mid,bid,'preBlog',data);
+    await batch.commit();
+  },
+  async listResponses(bid, moduleIds) {
+    if (role === 'admin' || managedBlogIds.includes(bid)) return (await getDocs(responses(bid))).docs.map(norm);
+    return gather(moduleIds.map(mid=>F.query(responses(bid), F.where('moduleId','==',mid))));
+  },
+  async savePost(post, u, postResponse) {
     const id = post.id || newId();
     const existing = post.id ? await this.getPost(id, {light: true}).catch(e => { if (e.code === 'permission-denied') return null; throw e; }) : null;   // a fresh id reads as missing
-    const module = await this.getModule(post.moduleId || existing?.moduleId);
+    const mid = post.moduleId || existing?.moduleId;
+    const module = await this.getModule(mid);
     if (!module) throw Error('Choose a module before saving.');
     if (!module.blogId) throw Error('This module is not attached to a blog yet. Ask your instructor.');
     const now = Date.now();
@@ -639,9 +667,13 @@ export const firebase = {
     if (body !== null && body.length > 880000) throw Error(`This post is too large to save (about ${Math.round(body.length / 1024)} KB; the limit is 880 KB). Inline images count towards it: remove or shrink one.`);
     const detail = JSON.stringify(doc).length;   // the record without the text: the card image is nearly all of it, and a record may not pass 1 MiB
     if (detail > 900000) throw Error(`The featured image is too large to save with the post (about ${Math.round(detail / 1024)} KB; the limit is 900 KB). Choose a smaller image.`);
-    const batch = F.writeBatch(db); batch.set(F.doc(db, 'posts', id), doc); if (body !== null) batch.set(bodyRef(id), {body}); await batch.commit();
-    await presenceReady;
-    await presence?.flush();
+    const batch = F.writeBatch(db);
+    batch.set(F.doc(db, 'posts', id), doc);
+    if (body !== null) batch.set(bodyRef(id), {body});
+    if (postResponse) await addResponse(batch, mid, module.blogId, 'postBlog', postResponse, id);
+    await batch.commit();
+    // A failed presence heartbeat cannot undo a committed submission.
+    try { await presenceReady; await presence?.flush(); } catch (e) { console.warn('presence', e.code || e.message); }
     notify(); return {id, ...doc, ...(body !== null ? {body} : {})};
   },
   // What the blog holds, in bytes, by kind: the admin's storage line, across every module and

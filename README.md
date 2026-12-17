@@ -108,6 +108,18 @@ and additionally require the invited verified email. The code index
 and never listed, and names the module's blog so a link can be checked against it. Private profiles
 and module rosters are not public. Instructors access only assigned modules.
 
+## Blog questionnaires
+
+Open **Blog settings → Blog questionnaires** to enable the pre-blog form, the post-blog form, or both. Each form allows up to 16 questions with section headings, instructions, written answers, agreement scales, numerical scales, yes/no or custom single choices. Every question in an enabled questionnaire requires an answer before the student can continue. Preview either form without creating a response. Save with **Save blog**.
+
+All current and future modules writing on that canvas share these settings. A verified, enrolled student confirms each form once per canvas. The pre-blog form precedes a new or resumed draft. The post-blog form follows the usual submission checks. Cancelling leaves the draft intact. Selecting **Review answers** opens an editable review before final confirmation. The final post-blog answers and the submitted post are written together. Existing pending and published posts retain their editing rules.
+
+**View responses** in Blog settings opens the private report. Instructors can also use **Questionnaire responses** under the blog in My modules. Canvas instructors and the admin see all responses on that blog. Other instructors see responses submitted through their modules. The Excel download reflects the active filters. Each response records its originating module, user ID, server time and original questions. Changes to forms never reopen a confirmed response.
+
+Firestore stores definitions under `blogs/{blogId}/questionnaires/{preBlog|postBlog}` and immutable answers under `blogs/{blogId}/questionnaireResponses/{phase}_{uid}`. The student can read their own response. These records are separate from public blog and post data. There is no module configuration or migration. A canvas without a form skips that step.
+
+For browser tests use Java 21+, a local Playwright installation with Chromium, and `npm run test:questionnaires`. The test uses only demo Auth and Firestore emulators. Set `QA_CHROME` for a custom browser executable and `QA_QUESTIONNAIRES` for an optional local pair of course forms. Keep those fixtures outside the public build.
+
 ## Writing
 
 The writer is laid out like Substack's post editor: back and a Saved chip on the

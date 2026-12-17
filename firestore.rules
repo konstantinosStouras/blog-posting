@@ -1,4 +1,10 @@
 rules_version = '2';
+// blogs/{id}/questionnaires/{preBlog or postBlog}: enabled (bool), questions (list),
+// and introduction (string, optional).
+// Each question has a prompt, newline-separated choices or '', and optional section heading.
+// blogs/{id}/questionnaireResponses/{phase}_{uid}: immutable verified uid,
+// phase, snapshot of questions, answers (same order), server createdAt and
+// postId (empty for preBlog), and originating moduleId. Staff access follows the canvas and module.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -26,13 +32,19 @@ service cloud.firestore {
     // whether it shares the blog or belongs to another instructor), by its module's staff and by
     // the owners of its blog; a draft by its author and those staff.
     function postReadable(p) { return p.status == 'published' || own(p.authorId) || staffOf(p.moduleId) || blogStaff(p.get('blogId','')); }
-    function postWritable(p) { return staffOf(p.moduleId) || blogStaff(p.get('blogId','')) || (own(p.authorId) && memberOf(p.moduleId) && openSubmissions(p.moduleId)); }
+    function postWritable(p,id) {
+      let path = /databases/$(database)/documents/posts/$(id);
+      return staffOf(p.moduleId) || blogStaff(p.get('blogId','')) || (own(p.authorId) && memberOf(p.moduleId) && openSubmissions(p.moduleId)
+        // Keep the existing unpublish action available on work submitted before the form was enabled.
+        && (p.status != 'draft' || preComplete(p.blogId) || (exists(path) && get(path).data.status != 'draft')));
+    }
     function moduleBlog(id) { return get(modulePath(id)).data.get('blogId', ''); }
     function own(uid) { return signedIn() && request.auth.uid == uid; }
     function deadlineField(field) {
-      let due = request.resource.data.get(field, '');
-      return (due is string && (due == '' || due.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')))
-        || (due is map && due.keys().hasOnly(['at','zone']) && due.at is int && due.zone is string && due.zone.size() > 0 && due.zone.size() <= 100);
+      let legacy = request.resource.data.get(field, '');
+      let zoned = request.resource.data.get(field, {});
+      return (legacy is string && (legacy == '' || legacy.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')))
+        || (zoned is map && zoned.keys().hasOnly(['at','zone']) && zoned.at is int && zoned.zone is string && zoned.zone.size() > 0 && zoned.zone.size() <= 100);
     }
     function str(field, max) { let v = request.resource.data.get(field, ''); return v is string && v.size() <= max; }
     function universityEmail(value) { return value is string && value.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$'); }
@@ -176,6 +188,76 @@ service cloud.firestore {
         && joinCity(get(path).data.code)   // the codes from before 3 Nov 2026 are retired
         && (get(path).data.get('recipientEmail','') == '' || get(path).data.recipientEmail == request.resource.data.contactEmail);
     }
+    function responsePath(bid, phase) {
+      return /databases/$(database)/documents/blogs/$(bid)/questionnaireResponses/$(phase + '_' + request.auth.uid);
+    }
+    function formPath(bid,phase) {
+      return /databases/$(database)/documents/blogs/$(bid)/questionnaires/$(phase);
+    }
+    function formEnabled(bid,phase) {
+      let form = get(formPath(bid,phase));
+      return form != null && form.data.enabled;
+    }
+    function preComplete(bid) {
+      return !formEnabled(bid,'preBlog') || exists(responsePath(bid,'preBlog'));
+    }
+    // New posts and draft submissions require the forms. Edits to previously
+    // published or pending work keep their existing permissions.
+    function formsComplete(p) {
+      return preComplete(p.blogId) && (p.status == 'draft'
+        || !formEnabled(p.blogId,'postBlog')
+        || existsAfter(responsePath(p.blogId,'postBlog')));
+    }
+    function validQuestion(q) {
+      return q.keys().hasOnly(['prompt','choices','section'])
+        && q.get('section','').matches('(?s).{0,400}')
+        && q.prompt.size() <= 3000 && q.prompt.matches('(?s).*\\S.*')
+        && q.choices.matches('^([^\\s\\p{Z}\\p{Cf}][^\\n]{0,99}(\\n[^\\s\\p{Z}\\p{Cf}][^\\n]{0,99}){1,9})?$');
+    }
+    function validForm(f) {
+      let q = f.questions;
+      let n = q.size();
+      return f.keys().hasOnly(['enabled','questions','introduction']) && f.enabled is bool
+        && f.get('introduction','').matches('(?s).{0,500}')
+        && q is list && n > 0 && n <= 16
+        && validQuestion(q[0]) && (n < 2 || validQuestion(q[1]))
+        && (n < 3 || validQuestion(q[2])) && (n < 4 || validQuestion(q[3]))
+        && (n < 5 || validQuestion(q[4])) && (n < 6 || validQuestion(q[5]))
+        && (n < 7 || validQuestion(q[6])) && (n < 8 || validQuestion(q[7]))
+        && (n < 9 || validQuestion(q[8])) && (n < 10 || validQuestion(q[9]))
+        && (n < 11 || validQuestion(q[10])) && (n < 12 || validQuestion(q[11]))
+        && (n < 13 || validQuestion(q[12])) && (n < 14 || validQuestion(q[13]))
+        && (n < 15 || validQuestion(q[14])) && (n < 16 || validQuestion(q[15]));
+    }
+    function validAnswer(q,a) {
+      // Choices are nonblank and bounded by validQuestion. Only free text needs the longer check.
+      return q.choices == '' ? (a.size() <= 4000 && a.matches('(?s).*[^\\s\\p{Z}\\p{Cf}].*'))
+        : a in q.choices.split('\\n');
+    }
+    function validAnswers(q,a) {
+      let n = q.size();
+      return a is list && a.size() == n
+        && validAnswer(q[0],a[0]) && (n < 2 || validAnswer(q[1],a[1]))
+        && (n < 3 || validAnswer(q[2],a[2])) && (n < 4 || validAnswer(q[3],a[3]))
+        && (n < 5 || validAnswer(q[4],a[4])) && (n < 6 || validAnswer(q[5],a[5]))
+        && (n < 7 || validAnswer(q[6],a[6])) && (n < 8 || validAnswer(q[7],a[7]))
+        && (n < 9 || validAnswer(q[8],a[8])) && (n < 10 || validAnswer(q[9],a[9]))
+        && (n < 11 || validAnswer(q[10],a[10])) && (n < 12 || validAnswer(q[11],a[11]))
+        && (n < 13 || validAnswer(q[12],a[12])) && (n < 14 || validAnswer(q[13],a[13]))
+        && (n < 15 || validAnswer(q[14],a[14])) && (n < 16 || validAnswer(q[15],a[15]));
+    }
+    // Both branches share the same role check. Keep student submissions inside
+    // the document access budget even when both questionnaires are enabled.
+    function managesPost(p) {
+      return isAdmin() || (hasRole('lecturer') && (request.auth.uid in get(modulePath(p.moduleId)).data.teacherIds
+        || request.auth.uid in get(blogPath(p.blogId)).data.teacherIds));
+    }
+    function submittingOwnPost(mid,id) {
+      let path = /databases/$(database)/documents/posts/$(id);
+      let post = getAfter(path).data;
+      return post.moduleId == mid && own(post.authorId) && post.status in ['published','pending']
+        && (!exists(path) || get(path).data.status == 'draft');
+    }
     function moduleShape() {
       let d = request.resource.data;
       return d.keys().hasOnly(['title','code','description','teacherName','teacherIds','createdBy','createdAt','updatedAt','submissionsOpen','requireApproval','blogId','academicYear','deadline','brightspaceUrl','peerReview','peerDeadline'])
@@ -245,11 +327,34 @@ service cloud.firestore {
         && request.resource.data.createdBy == resource.data.createdBy && request.resource.data.createdAt == resource.data.createdAt
         && (isAdmin() || request.resource.data.teacherIds == resource.data.teacherIds);
       allow delete: if false;
-      match /private/brief {
-        function linkedMember() {
-          let m = get(/databases/$(database)/documents/blogs/$(blogId)/members/$(request.auth.uid)).data.moduleId;
-          return moduleBlog(m) == blogId && (memberOf(m) || staffOf(m));
+      function linkedMember() {
+        let m = get(/databases/$(database)/documents/blogs/$(blogId)/members/$(request.auth.uid)).data.moduleId;
+        return moduleBlog(m) == blogId && (memberOf(m) || staffOf(m));
+      }
+      match /questionnaires/{phase} {
+        allow get: if blogStaff(blogId) || (verified() && linkedMember());
+        allow create, update: if phase in ['preBlog','postBlog'] && blogStaff(blogId) && validForm(request.resource.data);
+      }
+      match /questionnaireResponses/{id} {
+        function validResponse(d) {
+          let form = get(formPath(blogId,d.phase)).data;
+          let mid = d.moduleId;
+          return d.keys().hasOnly(['moduleId','phase','uid','questions','answers','createdAt','postId','introduction'])
+            && mid is string && mid.size() <= 80 && memberOf(mid) && openSubmissions(mid) && moduleBlog(mid) == blogId
+            && d.phase in ['preBlog','postBlog'] && own(d.uid) && d.uid.size() <= 128
+            && id == d.phase + '_' + d.uid && d.createdAt == request.time
+            && form.enabled && d.questions == form.questions
+            && d.get('introduction','') == form.get('introduction','')
+            && (d.phase == 'preBlog' ? d.postId == '' :
+               (d.postId is string && d.postId.matches('^[a-zA-Z0-9_-]{1,128}$')
+                && preComplete(blogId) && submittingOwnPost(mid,d.postId)))
+            && validAnswers(d.questions,d.answers);
         }
+        allow get: if verified() && id in ['preBlog_' + request.auth.uid, 'postBlog_' + request.auth.uid] && linkedMember();
+        allow read: if blogStaff(blogId) || (staffOf(resource.data.moduleId) && moduleBlog(resource.data.moduleId) == blogId);
+        allow create: if verified() && blogExists(blogId) && validResponse(request.resource.data);
+      }
+      match /private/brief {
         allow get: if blogStaff(blogId) || (verified() && linkedMember());
         allow create, update: if (blogStaff(blogId) || (verified() && hasRole('lecturer') && request.auth.uid in getAfter(blogPath(blogId)).data.teacherIds))
           && request.resource.data.keys().hasOnly(['brief']) && request.resource.data.brief is string && str('brief',60000);
@@ -287,16 +392,18 @@ service cloud.firestore {
       // Drafts and pending posts are read by their author, the module's staff and the blog's owners.
       allow read: if resource.data.status == 'published' || own(resource.data.authorId) || staffOf(resource.data.moduleId) || blogStaff(resource.data.blogId);
       allow create: if verified() && postShape() && request.resource.data.authorId == request.auth.uid
-        && (staffOf(request.resource.data.moduleId) || blogStaff(request.resource.data.blogId)
-          || (memberOf(request.resource.data.moduleId) && openSubmissions(request.resource.data.moduleId)
+        && (managesPost(request.resource.data)
+          || (memberOf(request.resource.data.moduleId) && get(modulePath(request.resource.data.moduleId)).data.get('submissionsOpen',true)
+            && formsComplete(request.resource.data)
             && request.resource.data.authorName == get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('penName','') && request.resource.data.authorName.matches('^([a-z]+-[a-z]+-[0-9]{3}|student_[a-z0-9]+)$')
             && request.resource.data.get('featured',false) == false
             && (request.resource.data.status != 'published' || !approvalRequired(request.resource.data.moduleId))));
       allow update: if verified() && postShape()
         && request.resource.data.moduleId == resource.data.moduleId
         && request.resource.data.authorId == resource.data.authorId
-        && (staffOf(resource.data.moduleId) || blogStaff(resource.data.blogId)
-          || (own(resource.data.authorId) && memberOf(resource.data.moduleId) && openSubmissions(resource.data.moduleId)
+        && (managesPost(resource.data)
+          || (own(resource.data.authorId) && memberOf(resource.data.moduleId) && get(modulePath(resource.data.moduleId)).data.get('submissionsOpen',true)
+            && (resource.data.status != 'draft' || formsComplete(request.resource.data))
             && request.resource.data.authorName == get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('penName','') && request.resource.data.authorName.matches('^([a-z]+-[a-z]+-[0-9]{3}|student_[a-z0-9]+)$')
             && request.resource.data.createdAt == resource.data.createdAt
             && (request.resource.data.get('publishedAt', null) == resource.data.get('publishedAt', null) || (resource.data.status != 'published' && request.resource.data.status == 'published'))
@@ -309,7 +416,7 @@ service cloud.firestore {
         allow read: if postReadable(get(/databases/$(database)/documents/posts/$(id)).data);
         allow create, update: if verified() && part == 'body'
           && request.resource.data.keys().hasOnly(['body']) && request.resource.data.body is string && request.resource.data.body.size() <= 900000
-          && postWritable(getAfter(/databases/$(database)/documents/posts/$(id)).data);
+          && postWritable(getAfter(/databases/$(database)/documents/posts/$(id)).data,id);
         allow delete: if postStaff(id) || (verified() && own(get(/databases/$(database)/documents/posts/$(id)).data.authorId) && get(/databases/$(database)/documents/posts/$(id)).data.status != 'published');
       }
       // Poll votes: one document per poll and account; counts are changeable.

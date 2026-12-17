@@ -9,6 +9,7 @@ import {reviewId, reviewerRelease, roundOpen, scheduledYear, scheduledDraw} from
 import {JOIN_CITIES, normalizeCode, isJoinCity, cityLabel, STANDING_EXPIRY} from './invitation-codes.js';
 
 import {gradingKeys} from './ai-providers.js';
+import {validateResponse} from './questionnaire-model.js';
 
 const KEY = 'ucd-blog.v2', VIEW = 'ucd-blog.viewAs';
 let state, listeners = new Set();
@@ -28,6 +29,14 @@ const delay = v => new Promise(r => setTimeout(() => r(v), 30)); // keeps the pa
 const me = () => local.currentUser();
 const staff = u => u && ['admin', 'lecturer'].includes(u.role);
 const teaches = (u, x) => u && (u.role === 'admin' || (x.teacherIds || []).includes(u.uid));
+const answered = (bid, phase) => (state.responses || []).some(r => r.blogId === bid && r.phase === phase && r.uid === me()?.uid);
+function addResponse(m, phase, data, postId = '') {
+  if (!m || m.submissionsOpen === false || !state.memberships.some(x => x.uid === me()?.uid && x.moduleId === m.id))
+    throw Error('Open module membership required.');
+  if (answered(m.blogId, phase)) throw Error('You already submitted this questionnaire.');
+  const row = validateResponse(state.questionnaires?.[m.blogId], phase, data);
+  (state.responses ||= []).push(structuredClone({...row, uid:me().uid, moduleId:m.id, blogId:m.blogId, postId, createdAt:Date.now()}));
+}
 
 function localGrader() {
   const u = me();
@@ -91,8 +100,12 @@ export const local = {
     if (!data.id && existing) throw Error('That blog URL already exists. Choose another.');
     if (existing && !teaches(u, existing)) throw Error('You cannot edit this blog.');
     const doc = {...EMPTY_EXERCISE, ...(existing || {createdBy: u.uid, createdAt: Date.now(), teacherIds: [u.uid], allowComments: true}), ...data, id, updatedAt: Date.now()};
-    delete doc.urlName;
+    delete doc.urlName; delete doc.questionnaires;
     if (!doc.title) throw Error('Enter a blog title.');
+    if (data.questionnaires) {
+      const byBlog = state.questionnaires ||= {};
+      byBlog[id] = {...byBlog[id],...structuredClone(data.questionnaires)};
+    }
     if (existing) Object.assign(existing, doc); else state.blogs.push(doc);
     save(); return structuredClone(doc);
   },
@@ -100,6 +113,7 @@ export const local = {
   // ---- modules: cohorts with a roster, attached to one blog ----
   async listModules() { return delay(structuredClone(state.modules).sort((a, b) => a.title.localeCompare(b.title))); },
   async getModule(id) { return delay(structuredClone(state.modules.find(m => m.id === id) || null)); },
+  async getQuestionnaires(id) { return structuredClone(state.questionnaires?.[id] || {}); },
   async saveModule(data) {
     const u = me(); if (!staff(u)) throw Error('Instructor access required.');
     const existing = data.id ? state.modules.find(m => m.id === data.id) : null;
@@ -183,7 +197,18 @@ export const local = {
   // The prototype keeps each post's text in the post itself, so nothing is ever "unsplit" here.
   async storageUsage() { const size = rows => JSON.stringify(rows || []).length; return {count: state.posts.length, inline: 0, posts: size(state.posts), images: state.posts.reduce((s, p) => s + (p.featuredImage || '').length, 0), comments: size(state.comments), writing: size(state.aiReviews)}; },
   async slimPosts() { return {done: 0, failed: 0}; },
-  async savePost(post, user) {
+  async hasResponse(bid, phase) { return answered(bid, phase); },
+  async submitPreBlog(mid, bid, data) {
+    addResponse(state.modules.find(m => m.id === mid && m.blogId === bid), 'preBlog', data);
+    save();
+  },
+  async listResponses(bid, moduleIds=[]) {
+    const blog = state.blogs.find(b => b.id === bid), u = me();
+    if (!blog || !staff(u)) throw Error('Instructor access required.');
+    return structuredClone((state.responses || []).filter(r => r.blogId === bid &&
+      (teaches(u,blog) || (moduleIds.includes(r.moduleId) && u.managedModuleIds.includes(r.moduleId)))));
+  },
+  async savePost(post, user, postResponse) {
     const now = Date.now();
     let existing = post.id ? state.posts.find(p => p.id === post.id) : null;
     const module = state.modules.find(m => m.id === (post.moduleId || existing?.moduleId));
@@ -195,6 +220,17 @@ export const local = {
     if (doc.status === 'published' && !doc.publishedAt) doc.publishedAt = now;
     if (doc.status !== 'published') doc.publishedAt = existing?.status === 'published' ? existing.publishedAt : doc.publishedAt || null;
     doc.academicYear = existing?.publishedAt && existing.academicYear ? existing.academicYear : academicYearOf(doc.publishedAt || now);   // the cohort is the year the post went live in
+    const blog = state.blogs.find(b => b.id === module.blogId);
+    const forms = state.questionnaires?.[module.blogId];
+    if (!teaches(user,module) && !teaches(user,blog) && (!existing || existing.status === 'draft')) {
+      if (forms?.preBlog?.enabled && !answered(module.blogId,'preBlog')) throw Error('Complete the pre-blog questionnaire first.');
+      if (doc.status !== 'draft' && forms?.postBlog?.enabled && !answered(module.blogId,'postBlog') && !postResponse)
+        throw Error('Complete the post-blog questionnaire first.');
+    }
+    if (postResponse) {
+      if (doc.status === 'draft' || doc.authorId !== me().uid) throw Error('Submit your own post with these answers.');
+      addResponse(module, 'postBlog', postResponse, doc.id);
+    }
     if (existing) Object.assign(existing, doc); else state.posts.unshift(doc);
     save(); return structuredClone(doc);
   },
