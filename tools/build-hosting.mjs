@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 
 execFileSync(process.execPath, ['tools/stamp.mjs', '--check']);
 const root = 'dist/hosting';
-const site = 'https://stouras-ucd-blog.web.app';
+const site = 'https://ucd-blog.web.app';
 const read = file => readFileSync(file, 'utf8').replaceAll('https://www.stouras.com/ucd-blog', site);
 const put = (file, data) => {
   const dest = root + '/' + file;
