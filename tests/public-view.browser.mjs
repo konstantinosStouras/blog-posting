@@ -74,10 +74,16 @@ try {
       assert.equal(await member.locator('[data-bookmark] span').textContent(), '1');
       assert.ok(await guest.locator('.post .tags a[href^="' + blog + '?tag="]').count());
     }
-    for (const width of [375, 768, 1250]) {
+    for (const width of [320, 375, 768, 1250, 1440]) {
       for (const page of [guest, member]) {
         await page.setViewportSize({width, height: 840});
         await page.mouse.move(1, 1);
+        const layout = await page.locator('#feedback-fab').evaluate(button => {
+          const b = button.getBoundingClientRect(), main = document.querySelector('main').getBoundingClientRect();
+          return {inFooter: getComputedStyle(button).position === 'static' && b.top >= main.bottom,
+            inGutter: b.left >= main.right, fits: b.height >= 44 && b.left >= 0 && b.right <= innerWidth};
+        });
+        assert.ok(layout.fits && (layout.inFooter || (width >= 1440 && layout.inGutter)), 'Feedback overlaps content at ' + width);
       }
       const keys = common.concat(selectors);
       assert.deepEqual(await colours(guest, keys), await colours(member, keys));

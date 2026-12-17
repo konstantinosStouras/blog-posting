@@ -11,7 +11,7 @@ import {configurePlatform, blogDirectory, myModules, blogCanvas, blogActions, mo
 const renderPeople = async (...args) => (await import('./people.js')).renderPeople(...args);
 import {deleteWording} from './people-model.js';
 const renderGrading = async (...args) => (await import('./ai-grading.js')).renderGrading(...args);
-import {mountFeedbackButton, renderFeedbackInbox} from './feedback.js';
+import {createFeedbackButton, renderFeedbackInbox} from './feedback.js';
 import {startWritingTimer} from './writing-time.js';
 import {renderCanvas, filterQuery} from './canvas.js';
 import {enhance} from './blocks.js';
@@ -183,18 +183,22 @@ function backToTop() {
   window.scrollTo({top: 0});
   document.querySelector('.masthead a')?.focus({preventScroll: true});
 }
+const footerActions = document.createElement('div');
+footerActions.className = 'footer-actions';
+footerActions.innerHTML = '<button type="button" class="back-top">Back to top ↑</button>';
+footerActions.querySelector('.back-top').onclick = backToTop;
+footerActions.append(createFeedbackButton());
+
 async function renderFooter(seq = renderSeq) {
-  document.body.classList.toggle('writing', liveView === 'editor');   // lifts the Feedback button above the writer's sticky footer
-  if (liveView === 'editor' || $app.querySelector(':scope > .welcome')) { $footer.replaceChildren(); return; }
+  if ($app.querySelector(':scope > .welcome')) { $footer.replaceChildren(); return; }
+  if (liveView === 'editor') { $footer.replaceChildren(footerActions); return; }
   const u = user(), publicBlog = VISITING;
-  const topButton = '<button type="button" class="back-top">Back to top ↑</button>';
   if (!u && !publicBlog) {   // An invitation page without a public blog.
     $footer.innerHTML = `<div class="inner visitor-info">
       <div><h3>${esc(S.title)}</h3>
       <p class="colophon">Anyone can read published posts. Discussions are open to classmates and instructors.</p></div>
-      ${topButton}
     </div>`;
-    $footer.querySelector('.back-top').onclick = backToTop;
+    $footer.querySelector('.visitor-info').append(footerActions);
     return;
   }
   // Visitors can search and browse the current blog. Members keep their usual All posts scope.
@@ -230,13 +234,13 @@ async function renderFooter(seq = renderSeq) {
       <section><h3>Recent comments</h3><ul>${commentItems || `<li class="muted">${noComments}</li>`}</ul></section>
       <section><h3>Archives</h3><ul>${archiveItems || `<li class="muted">${posts ? 'No archives yet.' : 'Could not load archives.'}</li>`}</ul></section>
     </div>
-    <div class="footer-note"><p class="colophon">Anyone can read published posts. Discussions are for classmates and instructors.</p>${topButton}</div>
+    <div class="footer-note"><p class="colophon">Anyone can read published posts. Discussions are for classmates and instructors.</p></div>
   </div>`;
   $footer.querySelector('.widget-search').onsubmit = e => {
     e.preventDefault();
     if (!navigate(searchPath + filterQuery({q: e.target.q.value.trim()}))) backToTop();
   };
-  $footer.querySelector('.back-top').onclick = backToTop;
+  $footer.querySelector('.footer-note').append(footerActions);
 }
 
 // ---------- cards ----------
@@ -1083,6 +1087,5 @@ async function admin(tab = 'users', moduleId = '') {
     S = store.settings(); renderHeader(); if (!liveView) render(why);
   });   // 'refresh': the first page caught up with the server, redrawn where it stands
   startRouter(render);
-  mountFeedbackButton();
   render();
 })();

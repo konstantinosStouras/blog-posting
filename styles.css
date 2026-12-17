@@ -282,6 +282,10 @@ form.reply.inline .reply-box textarea { min-height: 72px; }
 .site-footer li + li { margin-top: 10px; }
 .site-footer .visitor-info, .site-footer .footer-note { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .site-footer .footer-note { margin-top: 24px; }
+.site-footer .footer-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; max-width: 100%; gap: 8px 20px; }
+#site-footer > .footer-actions { max-width: var(--wrap); margin: 0 auto; justify-content: flex-end; }
+#site-footer > .footer-actions .back-top { display: none; }
+#site-footer > .footer-actions .fb-fab { margin: 16px 20px; }
 .site-footer .colophon { font: italic 12px/1.6 var(--serif); color: var(--muted); margin: 0; }
 .site-footer .back-top { background: none; color: var(--blue); white-space: nowrap; padding: 0; }
 .site-footer .back-top:hover { text-decoration: underline; }
@@ -292,7 +296,8 @@ form.reply.inline .reply-box textarea { min-height: 72px; }
   .site-footer .footer-columns { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .site-footer .footer-columns section + section { padding-top: 20px; border-top: 1px solid var(--line); }
   .site-footer h3 { margin-bottom: 10px; }
-  .site-footer .footer-note { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .site-footer .footer-note { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .site-footer .footer-actions { width: 100%; }
 }
 
 /* ---- editor page ---- */
@@ -741,10 +746,13 @@ table.list input.final-grade { width: 70px; padding: 4px 6px; border: 1px solid 
 @media (max-width: 760px) { .grading-setup.two-col { grid-template-columns: 1fr; } }
 
 /* ---- Feedback button and dialog (see feedback.js) ---- */
-.fb-fab { position: fixed; right: 20px; bottom: 20px; z-index: 45; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font: 500 13px var(--sans); cursor: pointer; box-shadow: 0 6px 20px #0003; transition: transform .15s, background .15s; }
-.fb-fab:hover { background: var(--blue); transform: translateY(-1px); }
-.fb-fab:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
-body.writing .fb-fab { bottom: 64px; }
+.fb-fab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: #fff; font: 500 13px var(--sans); transition: background .15s; }
+.fb-fab:hover { background: var(--blue); }
+/* Float only when the desktop gutter outside the 1080px page can hold the entire button. */
+@media screen and (min-width: 1440px) and (hover: hover) and (pointer: fine) {
+  .fb-fab { position: fixed; right: 20px; bottom: 20px; z-index: 45; max-width: 140px; box-shadow: 0 6px 20px #0003; }
+  #site-footer > .footer-actions .fb-fab { margin: 0; }
+}
 .fb-dialog { width: min(600px, 94vw); padding: 24px 26px 20px; }
 .fb-dialog h2 { margin: 0 0 4px; font: 700 20px var(--serif); color: var(--ink); }
 .fb-dialog .field textarea { min-height: 110px; resize: vertical; line-height: 1.55; }
@@ -778,8 +786,6 @@ body.writing .fb-fab { bottom: 64px; }
 .fb-done .actions { justify-content: center; margin-top: 14px; }
 .fb-ticket code { font-weight: 700; color: var(--blue); background: #eef4ff; border-radius: 5px; padding: 2px 8px; }
 @media (max-width: 600px) {
-  .fb-fab { padding: 12px; bottom: 16px; right: 16px; }
-  .fb-fab span { display: none; }
   .fb-attach, .fb-who { grid-template-columns: 1fr; }
 }
 @media print { .fb-fab { display: none; } }
@@ -846,8 +852,6 @@ body.writing .fb-fab { bottom: 64px; }
 /* The signed-out welcome page ends with just the signature, including during initial load. */
 .app:has(> .welcome) { padding-bottom: 0; }
 .app:has(> .welcome) ~ .site-footer { margin-top: 0; border-top: 0; }
-.app:has(> .welcome) ~ .site-footer .signature { padding-bottom: 24px; }
-.app:has(> .welcome) ~ .fb-fab { display: none; }
 .welcome-art svg { width: 100%; max-width: 540px; height: auto; display: block; }
 .welcome-title { font: 700 38px/1.12 var(--serif); margin: 14px 0 8px; color: var(--ink); letter-spacing: -.3px; }
 .welcome-title span { color: var(--blue); }
@@ -1073,7 +1077,7 @@ dialog.brief-sheet { width: min(900px, 96vw); height: min(800px, 90dvh); }
   max-width: var(--wrap);
   margin: 0 auto;
   border-top: 1px solid var(--line, #ddd);
-  padding: 18px 20px 56px;
+  padding: 18px 20px calc(24px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -1083,10 +1087,6 @@ dialog.brief-sheet { width: min(900px, 96vw); height: min(800px, 90dvh); }
 }
 @media (max-width: 640px) {
   .site-footer .visitor-info, .site-footer .signature { flex-direction: column; align-items: flex-start; }
-}
-/* Leave the fixed feedback control a clear row below the creator credit. */
-@media screen and (min-width: 641px) and (max-width: 1380px) {
-  .site-footer .signature { padding-bottom: 70px; }
 }
 
 /* Blog canvas questionnaires */

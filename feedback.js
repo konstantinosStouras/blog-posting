@@ -1,4 +1,4 @@
-// The Feedback button (every page, every level of user, signed in or not) and the
+// The Feedback button for visitors and signed-in readers and the
 // admin's Feedback inbox. Same idea as stouras.com/lit/feedback: the visitor
 // describes what to improve, attaches screenshots that are compressed in the
 // browser, and — new here — records a voice note; each submission gets a ticket
@@ -16,15 +16,14 @@ const ICON = {
   mic: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>',
 };
 
-// ---------- the floating button ----------
-export function mountFeedbackButton() {
-  if (document.getElementById('feedback-fab')) return;
+// ---------- the footer button ----------
+export function createFeedbackButton() {
   const b = document.createElement('button');
   b.id = 'feedback-fab'; b.type = 'button'; b.className = 'fb-fab';
   b.title = 'Send feedback about this site'; b.setAttribute('aria-label', 'Send feedback about this site');
   b.innerHTML = `${ICON.bubble}<span>Feedback</span>`;
   b.onclick = () => openFeedbackDialog();
-  document.body.append(b);
+  return b;
 }
 
 // ---------- the dialog ----------
