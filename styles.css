@@ -283,9 +283,7 @@ form.reply.inline .reply-box textarea { min-height: 72px; }
 .site-footer .visitor-info, .site-footer .footer-note { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .site-footer .footer-note { margin-top: 24px; }
 .site-footer .footer-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; max-width: 100%; gap: 8px 20px; }
-#site-footer > .footer-actions { max-width: var(--wrap); margin: 0 auto; justify-content: flex-end; }
-#site-footer > .footer-actions .back-top { display: none; }
-#site-footer > .footer-actions .fb-fab { margin: 16px 20px; }
+#site-footer > .footer-actions { max-width: var(--wrap); margin: 0 auto; padding: 16px 20px; justify-content: flex-end; font-size: 14px; }
 .site-footer .colophon { font: italic 12px/1.6 var(--serif); color: var(--muted); margin: 0; }
 .site-footer .back-top { background: none; color: var(--blue); white-space: nowrap; padding: 0; }
 .site-footer .back-top:hover { text-decoration: underline; }
@@ -298,6 +296,7 @@ form.reply.inline .reply-box textarea { min-height: 72px; }
   .site-footer h3 { margin-bottom: 10px; }
   .site-footer .footer-note { flex-direction: column; align-items: flex-start; gap: 12px; }
   .site-footer .footer-actions { width: 100%; }
+  #site-footer > .footer-actions { justify-content: space-between; }
 }
 
 /* ---- editor page ---- */
@@ -748,11 +747,6 @@ table.list input.final-grade { width: 70px; padding: 4px 6px; border: 1px solid 
 /* ---- Feedback button and dialog (see feedback.js) ---- */
 .fb-fab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; background: var(--ink); color: #fff; font: 500 13px var(--sans); transition: background .15s; }
 .fb-fab:hover { background: var(--blue); }
-/* Float only when the desktop gutter outside the 1080px page can hold the entire button. */
-@media screen and (min-width: 1440px) and (hover: hover) and (pointer: fine) {
-  .fb-fab { position: fixed; right: 20px; bottom: 20px; z-index: 45; max-width: 140px; box-shadow: 0 6px 20px #0003; }
-  #site-footer > .footer-actions .fb-fab { margin: 0; }
-}
 .fb-dialog { width: min(600px, 94vw); padding: 24px 26px 20px; }
 .fb-dialog h2 { margin: 0 0 4px; font: 700 20px var(--serif); color: var(--ink); }
 .fb-dialog .field textarea { min-height: 110px; resize: vertical; line-height: 1.55; }

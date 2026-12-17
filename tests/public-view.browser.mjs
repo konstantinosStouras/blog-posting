@@ -74,16 +74,18 @@ try {
       assert.equal(await member.locator('[data-bookmark] span').textContent(), '1');
       assert.ok(await guest.locator('.post .tags a[href^="' + blog + '?tag="]').count());
     }
-    for (const width of [320, 375, 768, 1250, 1440]) {
+    for (const width of [320, 375, 768, 1250, 1440, 1920]) {
       for (const page of [guest, member]) {
         await page.setViewportSize({width, height: 840});
         await page.mouse.move(1, 1);
-        const layout = await page.locator('#feedback-fab').evaluate(button => {
+        const layout = await page.locator('.site-footer .back-top + #feedback-fab').evaluate(button => {
           const b = button.getBoundingClientRect(), main = document.querySelector('main').getBoundingClientRect();
+          const back = button.previousElementSibling.getBoundingClientRect();
           return {inFooter: getComputedStyle(button).position === 'static' && b.top >= main.bottom,
-            inGutter: b.left >= main.right, fits: b.height >= 44 && b.left >= 0 && b.right <= innerWidth};
+            besideBack: back.width > 0 && back.right <= b.left && Math.abs(back.top - b.top) < 1,
+            fits: b.height >= 44 && b.left >= 0 && b.right <= innerWidth};
         });
-        assert.ok(layout.fits && (layout.inFooter || (width >= 1440 && layout.inGutter)), 'Feedback overlaps content at ' + width);
+        assert.ok(layout.inFooter && layout.besideBack && layout.fits, 'Feedback must stay beside Back to top at ' + width);
       }
       const keys = common.concat(selectors);
       assert.deepEqual(await colours(guest, keys), await colours(member, keys));

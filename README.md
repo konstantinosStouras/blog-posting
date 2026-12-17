@@ -229,8 +229,8 @@ The public web configuration is in `firebase-config.js`. See `_SETUP-FIREBASE.md
 ## Feedback button
 
 The signed-out welcome page ends with just the site credits. On other pages,
-visitors and signed-in readers can use **Feedback** in the footer. On wide desktops
-the button floats in the right margin, outside the reading area.
+visitors and signed-in readers can find **Feedback** beside **Back to top** in
+the footer at every screen size.
 The dialog takes any mix of three inputs:
 a written note, up to five **screenshots** (dropped, browsed or pasted with
 Ctrl+V; downscaled and JPEG-compressed in the browser) and one **voice note**
