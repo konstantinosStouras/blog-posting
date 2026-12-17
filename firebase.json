@@ -24,7 +24,7 @@
       "public": "dist/hosting",
       "predeploy": [
         "node check-project.mjs",
-        "node tools/build-hosting.mjs"
+        "npm run test:responsive"
       ],
       "cleanUrls": true,
       "trailingSlash": false,

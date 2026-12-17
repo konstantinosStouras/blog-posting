@@ -1,13 +1,12 @@
-// Run from the repository root with Playwright available on NODE_PATH.
+// Included in npm run test:responsive.
 // Every request is intercepted. Only sample data and local files are used.
 import assert from 'node:assert/strict';
-import {createRequire} from 'node:module';
+import {chromium} from 'playwright';
+import {origin, serveBlog, saveFailure} from './browser-site.mjs';
 import {SEED_BLOGS, SEED_POSTS} from '../seed.js';
 import {postPath} from '../util.js';
 
-const {chromium} = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({executablePath: process.env.QA_CHROME || undefined});
-const origin = 'http://127.0.0.1:8787';
 const post = SEED_POSTS.find(p => p.id === 'p6');
 const blog = '/' + post.blogId;
 const data = {
@@ -25,17 +24,13 @@ const article = ['.post h1', '.post .cat .post-label', '.post .cat .industry', '
   '.byline .muted', '.byline .avatar', '.post-actions-row', '[data-like]', '[data-bookmark]', '[data-share]',
   '.post .body', '.post .tags .post-label', '.authorbox .post-label', '.post-facts .post-label', '.comments h2'];
 const errors = [];
+const pages = new Map();
 async function open(uid) {
   const page = await browser.newPage({reducedMotion: 'reduce'});
-  page.setDefaultTimeout(7500);
+  pages.set(uid || 'guest', page);
+  page.setDefaultTimeout(15000);
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/*', r => {
-    const url = new URL(r.request().url());
-    if (url.origin !== origin) return r.abort();
-    if (url.pathname === '/') return r.fulfill({path: 'index.html'});
-    if (/^\/[a-z-]+\.(js|css)$/.test(url.pathname)) return r.fulfill({path: url.pathname.slice(1)});
-    return r.abort();
-  });
+  await serveBlog(page);
   await page.addInitScript(({data, uid}) => {
     localStorage.setItem('ucd-blog.v2', JSON.stringify(data));
     if (uid) localStorage.setItem('ucd-blog.viewAs', uid);
@@ -120,4 +115,7 @@ try {
   await staff.locator('.byline a[href^="/author/"]').waitFor();
   assert.deepEqual(errors, []);
   console.log('Public preview, account colours, private links and discussion visibility passed');
+} catch (error) {
+  for (const [name, page] of pages) await saveFailure(page, 'public-' + name);
+  throw error;
 } finally { await browser.close(); }

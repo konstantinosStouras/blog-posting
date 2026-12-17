@@ -1,0 +1,35 @@
+name: Responsive layout
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  responsive:
+    name: Mobile and tablet checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install-deps chromium webkit
+      # Web edits may arrive before the separate cache-stamp workflow runs.
+      - run: npm run stamp
+      - run: npm run test:responsive
+      - name: Save failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: responsive-failures
+          path: dist/responsive-failures/*.png
+          if-no-files-found: ignore
+          retention-days: 7

@@ -5,6 +5,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
     "stamp": "node tools/stamp.mjs",
+    "test:responsive": "node tools/build-hosting.mjs && playwright install --only-shell chromium webkit && node tests/responsive.browser.mjs chromium --built && node tests/responsive.browser.mjs webkit --built && node tests/public-view.browser.mjs --built",
     "test": "node --test tests/registration.test.mjs tests/permissions.test.mjs tests/people.test.mjs tests/invitation-codes.test.mjs tests/writing-time.test.mjs tests/ai-grading.test.mjs tests/peer-review.test.mjs tests/mail.test.mjs tests/aliases.test.mjs tests/feedback.test.mjs tests/router.test.mjs tests/linkedin.test.mjs tests/share-pages.test.mjs tests/share.test.mjs tests/organisations.test.mjs tests/student-breakdown.test.mjs tests/questionnaires.test.mjs",
     "test:questionnaires": "node tools/build-hosting.mjs && firebase emulators:exec --only firestore,auth --project demo-ucd-blog \"node tests/questionnaires.browser.mjs\"",
     "test:rules": "firebase emulators:exec --only firestore --project demo-ucd-blog \"node --test tests/firestore.rules.test.mjs\""
@@ -14,6 +15,7 @@
     "exceljs": "^4.4.0",
     "firebase": "^13.0.0",
     "firebase-admin": "^14.5.0",
-    "firebase-tools": "15.32.1"
+    "firebase-tools": "15.32.1",
+    "playwright": "1.62.1"
   }
 }

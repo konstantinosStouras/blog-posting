@@ -1,14 +1,15 @@
-// From the repository root with Playwright on NODE_PATH. Set QA_BROWSER=webkit
-// for WebKit or QA_CHROME for an installed Chromium. All traffic stays local.
+// npm run test:responsive runs both engines on the built site.
 import assert from 'node:assert/strict';
-import {createRequire} from 'node:module';
+import {chromium, webkit} from 'playwright';
+import {origin, serveBlog, saveFailure} from './browser-site.mjs';
 import {SEED_BLOGS, SEED_MODULES, SEED_POSTS} from '../seed.js';
 import {postPath} from '../util.js';
 
-const {chromium, webkit} = createRequire(import.meta.url)('playwright');
-const engine = process.env.QA_BROWSER === 'webkit' ? webkit : chromium;
+const name = process.argv[2] || process.env.QA_BROWSER || 'chromium';
+assert.ok(['chromium', 'webkit'].includes(name), 'Unknown browser ' + name);
+const engine = name === 'webkit' ? webkit : chromium;
+console.log('Testing responsive layouts in', engine.name());
 const browser = await engine.launch({executablePath: engine === chromium && process.env.QA_CHROME || undefined});
-const origin = 'http://127.0.0.1:8787';
 const post = SEED_POSTS.find(p => p.id === 'p6');
 const base = {postId:post.id, blogId:post.blogId, moduleId:post.moduleId, authorName:'warm-linnet-708',
   authorId:'u-s1', createdAt:post.publishedAt, body:'Sample discussion'};
@@ -22,17 +23,12 @@ const data = {
 };
 const widths = [280,320,352,375,390,430,600,700,768,820,901,1024,1440];
 const errors = [];
+let page;
 try {
-  const page = await browser.newPage({isMobile:true, hasTouch:true, reducedMotion:'reduce'});
-  page.setDefaultTimeout(7500);
+  page = await browser.newPage({isMobile:true, hasTouch:true, reducedMotion:'reduce'});
+  page.setDefaultTimeout(15000);
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/*', r => {
-    const url = new URL(r.request().url());
-    if (url.origin !== origin) return r.abort();
-    if (url.pathname === '/') return r.fulfill({path:'index.html'});
-    if (/^\/[a-z-]+\.(js|css)$/.test(url.pathname)) return r.fulfill({path:url.pathname.slice(1)});
-    return r.abort();
-  });
+  await serveBlog(page);
   await page.addInitScript(data => {
     localStorage.setItem('ucd-blog.v2', JSON.stringify(data));
     localStorage.setItem('ucd-blog.viewAs', 'u-s1');
@@ -114,4 +110,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(engine.name(), 'responsive discussion, writer, previews, modules, profile and browsing passed');
+} catch (error) {
+  if (page) await saveFailure(page, name);
+  throw error;
 } finally { await browser.close(); }

@@ -120,7 +120,7 @@ All current and future modules writing on that canvas share these settings. A ve
 
 Firestore stores definitions under `blogs/{blogId}/questionnaires/{preBlog|postBlog}` and immutable answers under `blogs/{blogId}/questionnaireResponses/{phase}_{uid}`. The student can read their own response. These records are separate from public blog and post data. There is no module configuration or migration. A canvas without a form skips that step.
 
-For browser tests use Java 21+, a local Playwright installation with Chromium, and `npm run test:questionnaires`. The test uses only demo Auth and Firestore emulators. Set `QA_CHROME` for a custom browser executable and `QA_QUESTIONNAIRES` for an optional local pair of course forms. Keep those fixtures outside the public build.
+For questionnaire tests use Java 21+, `npx playwright install --only-shell chromium` and `npm run test:questionnaires`. The test uses only demo Auth and Firestore emulators. Set `QA_CHROME` for a custom browser executable and `QA_QUESTIONNAIRES` for an optional local pair of course forms. Keep those fixtures outside the public build.
 
 ## Writing
 
@@ -259,6 +259,26 @@ Install development dependencies, then run `npm test`. With Java 21 or newer,
 `npm run test:rules` runs isolated Firestore permission tests on a demo project.
 `tests/preview-server.mjs` is an optional emulator-only browser QA server.
 Test libraries recommend Node 24.12 or newer. They are not served by the app.
+
+### Mobile and tablet checks
+
+Run `npm ci` on a fresh checkout. On Linux, install the browser system libraries
+with `npx playwright install-deps chromium webkit`. After editing site files, run
+`npm run stamp` and then `npm run test:responsive`. This builds `dist/hosting`,
+installs the pinned browsers if needed and checks the build with local sample data.
+It requires no Firebase credentials, Java or running server.
+
+Chromium and WebKit check widths from 280 to 1440 pixels, including landscape,
+nested comments, action labels, touch targets, editor resizing and previews.
+Chromium also checks the footer and public, member and staff views.
+On failure, look for the screen width and affected control in the log and
+screenshots in `dist/responsive-failures/`.
+
+GitHub Actions runs **Responsive layout** on pushes and pull requests and
+keeps failure screenshots for seven days. The Firebase Hosting predeploy hook
+runs the same command before uploading the blog, including when deploying from
+a workstation. Fix any failed check and rerun the deployment. The separate
+legacy GitHub Pages build runs independently.
 
 ## Publish
 
