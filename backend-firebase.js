@@ -12,7 +12,7 @@
 import {firebaseConfig, ADMIN_EMAIL} from './firebase-config.js';
 import {DEFAULT_SETTINGS, EMPTY_EXERCISE} from './seed.js';
 import {newId, slugify, wordCount, excerptOf, plainText, isReservedUrlName, academicYearOf} from './util.js';
-import {registrationProfile} from './registration.js';
+import {registrationProfile, shareProfileRequests} from './registration.js';
 import {randomCode, normalizeCode, STANDING_EXPIRY, JOIN_CITIES, isJoinCity, cityLabel} from './invitation-codes.js';
 import {buildPeopleReport} from './people-model.js';
 import {writingReport,sessionHistoryReport,moduleWritingTotals} from './writing-time.js';
@@ -157,22 +157,21 @@ async function loadRole(uid, email, verified) {
   try { const snap = await getDoc(F.doc(db, 'roles', uid)); if (snap.exists() && snap.data().role) { if (user?.uid === uid) grants = snap.data(); return snap.data().role; } } catch {}
   return (verified && email === ADMIN_EMAIL) ? 'admin' : 'student';
 }
-async function ensureProfile(u) {
+const ensureProfile = shareProfileRequests(async u => {
   const ref = F.doc(db, 'profiles', u.uid);
   const snap = await getDoc(ref);
   if (snap.exists()) return snap.data();
   const [firstName = '', ...rest] = (u.displayName || '').split(' ');
   const p = {firstName, lastName: rest.join(' '), penName: randomAlias(), affiliation: '', studentId: '', website: '', linkedin: '', bio: '', contactEmail: '', photo: '', registrationKind: 'student'};
   if (registration && registration.email === u.email) Object.assign(p, registration.profile);
-  // The Google popup and the auth-state listener can both finish registration.
-  // Adopt the same alias even if another callback or tab created the profile first.
+  // Another tab can still create the profile first. Keep its saved alias and details.
   return F.runTransaction(db, async tx => {
     const current = await tx.get(ref);
     if (current.exists()) return current.data();
     tx.set(ref, p);
     return p;
   });
-}
+});
 async function touchDirectory(u, p) {
   const ref = F.doc(db, 'userDirectory', u.uid);
   const snap = await getDoc(ref).catch(() => null);

@@ -1,5 +1,19 @@
 export const isUniversityEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
 
+// Registration and the auth listener can ask for the same profile concurrently.
+// Share only unfinished work. A later sign-in or retry must read from the server.
+export function shareProfileRequests(loadProfile) {
+  const pending = new Map();
+  return account => {
+    const {uid} = account;
+    if (!pending.has(uid)) {
+      const request = loadProfile(account).finally(() => pending.delete(uid));
+      pending.set(uid, request);
+    }
+    return pending.get(uid);
+  };
+}
+
 export function registrationProfile(data, teacher = false) {
   const firstName = String(data.firstName || '').trim();
   const lastName = String(data.lastName || '').trim();

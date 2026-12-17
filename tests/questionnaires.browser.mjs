@@ -126,6 +126,16 @@ try {
   await find('#revoke-student-invite').waitFor();
   console.log('PASS new module, new canvas, preview, edit and invitation');
   const student=page=await session();
+  // A retried profile creation can leave a perfectly valid profile after a 409.
+  // Check the actual commit responses as well as the final registration details.
+  const profileCommits=[];
+  student.on('response',response=>{
+    const url=new URL(response.url()), request=response.request();
+    if(url.host!==dbHost || !url.pathname.endsWith('/documents:commit') || request.method()!=='POST') return;
+    for (const write of request.postDataJSON().writes || []) {
+      if (/\/documents\/profiles\/[^/]+$/.test(write.update?.name)) profileCommits.push(response.status());
+    }
+  });
   await go('/new-project-blog/join/dublin');
   await find('#instructor-register').click();
   for (const [key,value] of Object.entries({firstName:'Anna',lastName:'Example',affiliation:'Example University',studentId:'00123',universityEmail:'student@example.org',password:pw}))
@@ -142,7 +152,13 @@ try {
   await find('#refresh-verification').waitFor({state:'detached'});
   await find('#accept-invite').click();
   await find('#blog-write a').waitFor();
-  console.log('PASS registration, unverified user blocked, verification and enrolment');
+  assert.deepEqual(profileCommits,[200],'Registration should create the profile in one successful commit');
+  const account=await auth.getUserByEmail('student@example.org');
+  const registered=(await db.doc('profiles/'+account.uid).get()).data();
+  assert.equal(registered.contactEmail,account.email);
+  assert.equal(registered.studentId,'00123');
+  assert.equal(registered.firstName,'Anna');
+  console.log('PASS one profile commit, saved student details, verification and enrolment');
   const [writer]=await Promise.all([page.waitForEvent('popup'),find('#blog-write a').click()]);
   page=writer;
   await find('.survey-dialog').waitFor();
