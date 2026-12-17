@@ -35,7 +35,7 @@ const user = () => currentUser();
 
 // Signed out there is the front door, an invitation link, every blog's canvas (checked against
 // the blog list below) and its published posts; every other page, the brief included, needs an account.
-const PUBLIC = [/^\/?$/, /^\/blogs$/, /^\/modules$/, /^\/invite\//, /^\/join\//, /^\/[a-z0-9-]+\/join\/[a-z]+$/i, /^\/post\/[^/?]+$/, /^\/(\d{4})\/(\d{2})\/[^/?]+\/?$/];
+const PUBLIC = [/^\/?$/, /^\/invite\//, /^\/join\//, /^\/[a-z0-9-]+\/join\/[a-z]+$/i, /^\/post\/[^/?]+$/, /^\/(\d{4})\/(\d{2})\/[^/?]+\/?$/];
 const isPublic = bare => PUBLIC.some(re => re.test(bare)) || BLOGS.some(b => bare === '/' + b.id || bare.match(/^\/([a-z0-9-]+)\/\d{4}\/\d{2}\/[^/?]+\/?$/)?.[1] === b.id);
 const routes = [
   [/^\/?$/, home],
@@ -102,7 +102,7 @@ async function doRender(quiet = false) {   // quiet: the page is redrawn where i
     }
   }
   if (VISITING) BLOGS = [...BLOGS, VISITING];
-  if (!user() && !isPublic(path.split('?')[0])) { navigate('/', {replace: true}); toast('Log in to read the blog.'); return; }
+  if (!user() && !isPublic(path.split('?')[0])) { navigate('/', {replace: true}); toast('Log in to access this page.'); return; }
   renderHeader(path);
   scrollPending = !quiet;   // to the top once the new page is drawn (pageDrawn below), not now
   const bare = path.split('?')[0];   // canvas filters live in a ?query after the route; routes that expect their own query match first
@@ -175,8 +175,19 @@ async function renderFooter(seq = renderSeq) {
   document.body.classList.toggle('writing', liveView === 'editor');   // lifts the Feedback button above the writer's sticky footer
   if (liveView === 'editor') { $footer.innerHTML = ''; return; }   // the writer page is full-bleed
   const u = user();
-  if (!u) { $footer.innerHTML = `<div class="inner"><div><p class="colophon">${esc(S.title)}. Published posts are public; the discussion under each is for the students of its module and their instructors.</p></div><div></div>
-    <div><h3>About</h3><ul><li><a href="https://www.stouras.com/" target="_blank" rel="noopener">stouras.com</a></li></ul></div></div>`; return; }
+  $footer.parentElement.classList.toggle('visitor-footer', !u);
+  if (!u) {
+    $footer.innerHTML = `<div class="visitor-info">
+      <div><strong>${esc(blogOnPath(route())?.title || S.title)}</strong>
+      <p>Anyone can read published posts. Discussions are open to classmates and instructors.</p></div>
+      <button type="button" class="back-top">Back to top ↑</button>
+    </div>`;
+    $footer.querySelector('.back-top').onclick = () => {
+      window.scrollTo({top: 0});
+      document.querySelector('.masthead a')?.focus({preventScroll: true});
+    };
+    return;
+  }
   let posts, comments;
   try { [posts, comments] = await Promise.all([store.listPosts({status: 'published'}), store.recentComments(5)]); } catch (e) { console.warn('footer', e); return; }
   if (seq !== renderSeq || liveView === 'editor') { if (liveView === 'editor') $footer.innerHTML = ''; return; }   // a later navigation won; do not paint over it

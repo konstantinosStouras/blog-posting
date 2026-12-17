@@ -1033,3 +1033,33 @@ dialog.brief-sheet { width: min(900px, 96vw); height: min(800px, 90dvh); }
 .brief-theme[open] summary::after { content: '−'; }
 .brief-theme summary:focus-visible { outline: 2px solid #245b91; outline-offset: 2px; }
 .brief-theme[open] { padding-bottom: .75rem; }
+
+.site-footer .signature {
+  max-width: var(--wrap);
+  margin: 0 auto;
+  border-top: 1px solid var(--line, #ddd);
+  padding: 18px 20px 56px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.site-footer.visitor-footer { background: #101f35; border: 0; color: #fff; margin-top: 48px; }
+.visitor-info { max-width: var(--wrap); margin: auto; padding: 32px 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.visitor-info strong { font: 600 19px/1.35 var(--serif); }
+.visitor-info p { margin: 7px 0 0; font-size: 13px; color: #c1ccdc; }
+.visitor-info .back-top { background: transparent; color: #fff; border: 1px solid #63758d; border-radius: 20px; font-size: 13px; padding: 7px 15px; white-space: nowrap; cursor: pointer; }
+.visitor-info .back-top:hover { background: #263d5a; }
+.visitor-footer .signature { border-color: #35465e; color: #c1ccdc; padding-bottom: 32px; }
+.visitor-footer .signature a { color: #fff; }
+.visitor-footer .signature a:hover { text-decoration: underline; }
+@media (max-width: 640px) {
+  .visitor-info, .visitor-footer .signature { flex-direction: column; align-items: flex-start; }
+  .visitor-footer .signature { padding-bottom: 58px; }
+}
+/* Leave the fixed feedback control a clear row below the creator credit. */
+@media screen and (min-width: 641px) and (max-width: 1380px) {
+  .site-footer .signature { padding-bottom: 70px; }
+}
