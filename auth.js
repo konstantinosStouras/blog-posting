@@ -28,6 +28,7 @@ setStorePreview(preview());
 export const currentUser=()=>{
  const u=store.currentUser();const p=u&&preview();
  if(!p||!['lecturer','admin'].includes(u.role))return u;
+ if(p.kind==='public')return null;
  if(p.kind==='instructor')return u.role==='admin'?{...u,uid:p.uid,role:'lecturer',managedModuleIds:p.moduleIds||[],managedBlogIds:p.blogIds||[],preview:p}:u;
  return {...u,role:'student',managedModuleIds:[],managedBlogIds:[],preview:p,studentPreview:p};
 };
@@ -42,7 +43,11 @@ async function routeInvitation(){
  const code=route().match(/^\/(?:invite\/[a-zA-Z0-9-]+|[a-z0-9-]+\/join)\/([a-z]+(?:-[0-9]{3})?)$/i)?.[1];
  return code?store.resolveRegistrationCode(code):null;
 }
-export function renderAccountControl(el){
+export function renderAccountControl(el, blogId){
+ if(preview()?.kind==='public' && ['admin','lecturer'].includes(store.currentUser()?.role)){
+  el.innerHTML='<button class="btn small" data-exit-preview aria-label="Exit public view">Public view ×</button>';
+  return;
+ }
  const u=currentUser();
  if(store.mode==='local'){
   el.innerHTML=`<label class="viewas">Sample account<select id="viewas"><option value="">Visitor (signed out)</option>${store.users().map(x=>`<option value="${x.uid}" ${store.currentUser()?.uid===x.uid?'selected':''}>${esc(fullName(x))} · ${esc(roleLabel(x.role))}</option>`).join('')}</select></label>${u?accountMenu(u):''}`;
@@ -50,6 +55,9 @@ export function renderAccountControl(el){
  } else {
   el.innerHTML=u?accountMenu(u):'<button class="btn small" id="signin-btn">Log in</button>';
   el.querySelector('#signin-btn')?.addEventListener('click',()=>openAuthModal('signin'));
+ }
+ if(blogId && ['admin','lecturer'].includes(u?.role)){
+  el.querySelector('[data-preview-options]').insertAdjacentHTML('beforebegin', `<button data-preview-public="${esc(blogId)}">Public view</button>`);
  }
  const menu = el.querySelector('.account-menu');
  if (menu && ['admin', 'lecturer'].includes(u?.role)) {
@@ -103,6 +111,13 @@ function accountMenu(u){
   if(e.target.id==='resend-verification'){await store.resendVerification();toast('Verification email sent.');}
   if(e.target.id==='refresh-verification')toast(await store.refreshVerification()?'Email verified. You can now accept your invitation.':'Open the verification link in your email first.');
   if(e.target.id==='signout'){setPreview(null);await store.signOut();activeInvitation=null;navigate('/');toast('Signed out.');}
+  const publicButton=e.target.closest('[data-preview-public]');
+  if(publicButton){
+   const id=publicButton.dataset.previewPublic;
+   setPreview({kind:'public',back:preview()});
+   if(route().split('?')[0]==='/'+id)dispatchEvent(new CustomEvent('routechange'));
+   else navigate('/'+id);
+  }
   const st=e.target.closest('[data-preview-student]'),ins=e.target.closest('[data-preview-instructor]');
   if(st){const back=preview();setPreview({kind:'student',moduleId:st.dataset.previewStudent,blogId:st.dataset.blog,label:st.dataset.label,back:back?.kind==='instructor'?back:null});if(!navigate('/'+st.dataset.blog))dispatchEvent(new CustomEvent('routechange'));toast('Viewing as a student of '+st.dataset.label+'. Close the preview from the account menu.');}
   if(ins){setPreview({kind:'instructor',uid:ins.dataset.previewInstructor,name:ins.dataset.name,moduleIds:ins.dataset.modules.split(',').filter(Boolean),blogIds:ins.dataset.blogs.split(',').filter(Boolean)});if(!navigate('/my-modules'))dispatchEvent(new CustomEvent('routechange'));toast('Viewing as '+ins.dataset.name+'. Close the preview from the account menu.');}

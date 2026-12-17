@@ -362,7 +362,15 @@ export const firebase = {
     const rows = [...owned,...linked.filter(s=>s.exists()).map(norm)].sort((a,b)=>a.title.localeCompare(b.title));
     return metadataOnly ? rows.map(({brief,...meta})=>meta) : Promise.all(rows.map(withBrief));
   },
-  async getBlog(id) { if (!id) return null; const s = await getDoc(F.doc(db, 'blogs', id)); return s.exists() ? withBrief(norm(s)) : null; },
+  async getBlog(id, {metadataOnly = false} = {}) {
+    if (!id) return null;
+    const s = await getDoc(F.doc(db, 'blogs', id));
+    if (!s.exists()) return null;
+    const blog = norm(s);
+    if (!metadataOnly) return withBrief(blog);
+    const {brief, ...metadata} = blog;
+    return metadata;
+  },
   async listMyBlogs() { if (!user) return []; return (await this.listBlogs()).filter(b => role === 'admin' || b.teacherIds.includes(user.uid)); },
   async saveBlog(data) {
     if (!user || !['admin','lecturer'].includes(role)) throw Error('Instructor access required.');

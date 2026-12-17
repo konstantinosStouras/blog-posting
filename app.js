@@ -86,11 +86,21 @@ async function doRender(quiet = false) {   // quiet: the page is redrawn where i
   liveView = null; $app.onclick = null; $app.onsubmit = null;
   resetAccess();   // who may read what is decided afresh for this navigation
   BLOGS = [];
-  try { BLOGS = !user() && path.split('?')[0] === '/' ? [] : await store.listBlogs({metadataOnly: true}); } catch (e) { console.warn('blogs', e); }
+  try { BLOGS = !user() ? [] : await store.listBlogs({metadataOnly: true}); } catch (e) { console.warn('blogs', e); }
   // A blog's canvas, brief or post opened by a reader who belongs to none of its modules: the blog
   // is fetched on its own (one memoised read; a page name such as /posts reads as no blog).
   const first = (path.split('?')[0].match(/^\/([a-z0-9-]+)(?:\/brief|\/\d{4}\/\d{2}\/[^/?]+\/?)?$/) || [])[1];
-  VISITING = first && !isReservedUrlName(first) && !BLOGS.some(b => b.id === first) ? await store.getBlog(first).catch(() => null) : null;
+  VISITING = null;
+  if (first && !isReservedUrlName(first) && !BLOGS.some(b => b.id === first)) {
+    try { VISITING = await store.getBlog(first); }
+    catch (e) {
+      console.warn('Blog unavailable', e);
+      renderHeader(path);
+      $app.innerHTML = '<p class="empty">Could not load this blog. <button class="btn" data-retry>Try again</button></p>';
+      $app.querySelector('[data-retry]').onclick = () => location.reload();
+      return;
+    }
+  }
   if (VISITING) BLOGS = [...BLOGS, VISITING];
   if (!user() && !isPublic(path.split('?')[0])) { navigate('/', {replace: true}); toast('Log in to read the blog.'); return; }
   renderHeader(path);
@@ -148,7 +158,7 @@ function renderHeader(path = route(), blog = blogOnPath(path)) {
     </nav>
     <div class="nav-backdrop" hidden></div></div><hr class="thin">` : ''}
   ${u && blog ? '<div class="blog-actions actions" id="blog-actions" hidden></div>' : ''}`;
-  renderAccountControl($header.querySelector('#account'));   // includes "View as Instructor X" / "View as Student" when they apply
+  renderAccountControl($header.querySelector('#account'), blog?.id);   // includes "View as Instructor X" / "View as Student" when they apply
   const slot = $header.querySelector('#blog-actions');
   if (slot) blogActions(blog.id, slot, $header.querySelector('#blog-write')).catch(e => console.warn('blog actions', e));
   const toggle = $header.querySelector('.nav-toggle'), nav = $header.querySelector('#site-nav'), backdrop = $header.querySelector('.nav-backdrop');

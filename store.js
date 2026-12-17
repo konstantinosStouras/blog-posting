@@ -40,7 +40,7 @@ function allowed() {
 async function loadAccess() {
   const activePreview = preview;
   const u = backend.currentUser();
-  if (!u) return {all: false, visitor: true, blogs: new Set(), modules: new Set(), ownedBlogs: new Set()};
+  if (!u || activePreview?.kind === 'public') return {all: false, visitor: true, blogs: new Set(), modules: new Set(), ownedBlogs: new Set()};
   if (u.role === 'admin' && !activePreview) return {all: true, blogs: new Set(), modules: new Set(), ownedBlogs: new Set()};
   const ownedBlogs = new Set(activePreview ? (activePreview.kind === 'instructor' ? activePreview.blogIds || [] : []) : u.managedBlogIds || []);
   const blogs = new Set(ownedBlogs), modules = new Set();
@@ -79,6 +79,10 @@ export const store = new Proxy({}, {get: (_, k) => {
   const v = backend[k];
   if (typeof v !== 'function') return v;
   const call = v.bind(backend);
+  if (preview?.kind === 'public') {
+    if (k === 'getBlog') return id => call(id, {metadataOnly: true}).then(b => SCOPED.getBlog(b, {blogs: new Set()}));
+    if (['listMyModules','listBlogs','listComments','recentComments'].includes(k)) return async () => [];
+  }
   if (SCOPED[k]) return async (...a) => { const [out, acc] = await Promise.all([call(...a), allowed()]); return acc.all ? out : SCOPED[k](out, acc, a); };
   if (preview && WRITES.has(k)) return async () => { throw Error('You are viewing the site as someone else. Close the preview (× in the account menu) to make changes.'); };
   if (preview?.kind === 'instructor' && k === 'peopleReport') return moduleId=>call(moduleId,preview.uid);

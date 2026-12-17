@@ -127,10 +127,9 @@ export async function blogCanvas(id, metadata) {
   if (!blog) { app.innerHTML = '<p class="empty">Blog not found. <a href="/blogs">Explore blogs</a></p>'; return; }
   const onBlog = modules.filter(m => m.blogId === id);
   if (!u) {
-    // The posts alone, with nothing above them: no module line, no brief, no button row. Until the
-    // rules that open published posts to visitors are deployed, the read fails and the page says so.
-    app.innerHTML = posts ? canvas(posts, {groupByTheme: true, categories: blog.categories || [], categoryLabel: blog.categoryLabel || 'Category', modules: onBlog, blogs: [blog], emptyText: 'No posts here yet.'})
-      : `<section class="coming-soon" aria-label="Posts"><h2>Coming soon</h2><p>Posts by this blog’s students will appear here as they are published.</p></section>`;
+    app.innerHTML = posts ? '<p class="muted small">Public view</p>' + canvas(posts, {groupByTheme: true, categories: blog.categories || [], categoryLabel: blog.categoryLabel || 'Category', modules: onBlog, blogs: [blog], emptyText: 'No posts here yet.'})
+      : '<p class="empty">Could not load published posts. <button class="btn" data-retry>Try again</button></p>';
+    if (!posts) app.querySelector('[data-retry]').onclick = () => location.reload();
     return;
   }
   const preview = u?.studentPreview;   // an instructor seeing the blog as a student of one module
