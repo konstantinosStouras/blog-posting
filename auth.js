@@ -161,13 +161,13 @@ export async function openAuthModal(view='signin',invitation=null,opts={}){
  m.querySelectorAll('[data-provider]').forEach(b=>b.onclick=async()=>{
   const form=m.querySelector('form'),data=Object.fromEntries(new FormData(form));
   if(collecting&&![...form.querySelectorAll('input:not([name=password])')].every(i=>i.reportValidity()))return;
-  try{if(collecting)registrationProfile(data,teacher);b.disabled=true;await store.signIn(b.dataset.provider,data);if(collecting)await store.completeRegistration(data,teacher);await finish();}catch(err){msg.textContent=friendly(err);}finally{b.disabled=false;}
+  try{if(collecting)registrationProfile(data,teacher);b.disabled=true;await store.signIn(b.dataset.provider,data);if(collecting)await store.completeRegistration(data,teacher,activeInvitation);await finish();}catch(err){msg.textContent=friendly(err);}finally{b.disabled=false;}
  });
  m.querySelector('form').onsubmit=async e=>{
   if(e.submitter?.value!=='submit')return;e.preventDefault();const data=Object.fromEntries(new FormData(e.target));
   try{
    if(view==='register'){await store.register(data,teacher);m.close();navigate(invitationRoute(activeInvitation));toast('Account created. Verify your university email, then accept your invitation.');return;}
-   if(view==='complete'){await store.completeRegistration(data,teacher);await finish();return;}
+   if(view==='complete'){await store.completeRegistration(data,teacher,activeInvitation);await finish();return;}
    if(view==='reset'){await store.resetPassword(data.email);msg.textContent='Password reset email sent.';return;}
    await store.signIn('password',data);await finish();
   }catch(err){msg.textContent=friendly(err);}

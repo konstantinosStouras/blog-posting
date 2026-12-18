@@ -87,6 +87,25 @@ service cloud.firestore {
       allow create, update: if own(uid) && request.resource.data.keys().hasOnly(['t']) && request.resource.data.t is number;
       allow delete: if isAdmin();
     }
+    // registrationEvents/{autoId}: one immutable, server-timed checkpoint or
+    // failure category. No form fields, invitation codes or error messages.
+    // Unverified users must be able to report a failed verification email.
+    match /registrationEvents/{eventId} {
+      function validEvent(d) {
+        return d.keys().hasOnly(['uid','at','stage','moduleId','reason'])
+          && own(d.uid) && d.at == request.time
+          && eventId.matches('^[a-zA-Z0-9]{20}$')
+          && (d.moduleId == '' || (d.moduleId is string && d.moduleId.matches('^[a-z0-9-]{1,120}$') && moduleExists(d.moduleId)))
+          && (!(d.stage in ['join','start','joined']) || d.moduleId != '')
+          && (!(d.stage in ['refresh','resend']) || d.moduleId == '')
+          && ((d.stage == 'start' && d.reason == '')
+            || (d.stage == 'joined' && d.reason == '' && verified() && memberOf(d.moduleId))
+            || (d.stage in ['profile','send','resend','refresh','join']
+              && d.reason in ['throttled','network','denied','expired','invalid','other']));
+      }
+      allow create: if signedIn() && validEvent(request.resource.data);
+      allow read, delete: if isAdmin();
+    }
     function invitationMatches(d) { return verified() && (request.auth.token.email == d.ucdEmail || (d.gmail != '' && request.auth.token.email == d.gmail)); }
     function invitationValid(d) { return invitationMatches(d) && !d.revoked && d.expiresAt > request.time.toMillis() && d.acceptedBy == ''; }
     match /teacherInvites/{inviteId} {

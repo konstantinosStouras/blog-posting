@@ -60,6 +60,36 @@ beforeEach(async()=>{
   await b.commit();
  });
 });
+test('registration checkpoints are write-only for their owner and readable only by verified admins', async () => {
+ const student = db('new','new@ucd.ie',false), admin = db('admin','kstouras@gmail.com');
+ const guest = env.unauthenticatedContext().firestore();
+ const path = 'registrationEvents/abcdefghijklmnopQRST';
+ const event = {uid:'new',at:serverTimestamp(),moduleId:'one',stage:'send',reason:'throttled'};
+ await assertFails(setDoc(doc(guest,path),event));
+ for (const patch of [{uid:'peer'},{email:'someone@example.org'},{at:Date.now()},{stage:'free text'},
+    {reason:'raw error'},{moduleId:'unknown'},{moduleId:'one/members/student'},
+    {stage:'start',reason:'',moduleId:''},{stage:'joined',reason:''},{stage:'resend'}]) {
+   await assertFails(setDoc(doc(student,path),{...event,...patch}));
+ }
+ await assertFails(setDoc(doc(student,'registrationEvents/raw-data'),event));
+ await assertSucceeds(setDoc(doc(student,path),event));
+ await assertFails(updateDoc(doc(student,path),{reason:'other',at:serverTimestamp()}));
+ for (const viewer of [guest,student,db('teacher-one'),db('admin','kstouras@gmail.com',false)]) {
+   await assertFails(getDoc(doc(viewer,path)));
+   await assertFails(getDocs(collection(viewer,'registrationEvents')));
+   await assertFails(deleteDoc(doc(viewer,path)));
+ }
+ await assertSucceeds(getDocs(collection(admin,'registrationEvents')));
+ await assertSucceeds(deleteDoc(doc(admin,path)));
+ for (const stage of ['start','profile','join','refresh','resend']) {
+   const row = {...event,stage,reason:stage==='start'?'':'other',moduleId:['refresh','resend'].includes(stage)?'':'one'};
+   await assertSucceeds(setDoc(doc(collection(student,'registrationEvents')),row));
+ }
+ const joined = {...event,uid:'student',stage:'joined',reason:''};
+ await assertFails(setDoc(doc(db('student'),path),{...joined,moduleId:'two'}));
+ await assertSucceeds(setDoc(doc(db('student'),path),joined));
+});
+
 const form = {enabled:true, questions:[{prompt:'Why?',choices:''},{prompt:'Would you recommend it?',choices:'Yes\nNo'}]};
 const modulePath = 'modules/one', answersPath = 'blogs/pm/questionnaireResponses';
 function configure(d,{preBlog,postBlog,...settings},mid=modulePath) {

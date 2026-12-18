@@ -14,6 +14,7 @@ import {can} from './permissions.js';
 import {DEFAULT_SETTINGS, EMPTY_EXERCISE} from './seed.js';
 import {newId, slugify, wordCount, excerptOf, plainText, isReservedUrlName, academicYearOf} from './util.js';
 import {registrationProfile, shareProfileRequests} from './registration.js';
+import {recordRegistration, registrationReport, WINDOW} from './registration-monitor.js';
 import {randomCode, normalizeCode, STANDING_EXPIRY, JOIN_CITIES, isJoinCity, cityLabel} from './invitation-codes.js';
 import {buildPeopleReport} from './people-model.js';
 import {writingReport,sessionHistoryReport,moduleWritingTotals} from './writing-time.js';
@@ -27,6 +28,14 @@ import {phases, responseId, validateResponse} from './questionnaire-model.js';
 const V = '13.0.0', cdn = m => `https://www.gstatic.com/firebasejs/${V}/firebase-${m}.js`;
 let app, auth, db, A, F, user = null, profile = null, role = 'student', settings = {...DEFAULT_SETTINGS};
 let registration = null;
+function monitor(account, stage, moduleId = '', error) {
+  recordRegistration(row => F.addDoc(F.collection(db, 'registrationEvents'), {...row, at: F.serverTimestamp()}),
+    account?.uid, stage, moduleId, error);
+}
+async function monitored(account, stage, moduleId, action) {
+  try { return await action(); }
+  catch (error) { monitor(account, stage, moduleId, error); throw error; }
+}
 let grants = {}, stopGrantWatch;
 const graderRef = () => role === 'admin' ? F.doc(db,'adminContent','grader') : F.doc(db,'instructorGraders',user.uid);
 const reviewCollection = () => role === 'admin' ? F.collection(db,'aiReviews') : F.collection(db,'instructorGraders',user.uid,'reviews');
@@ -328,25 +337,39 @@ export const firebase = {
     registration = {email, profile: details};
     try {
       const cred = await A.createUserWithEmailAndPassword(auth, email, password);
-      await A.updateProfile(cred.user, {displayName: details.firstName + ' ' + details.lastName});
-      selectAccount(cred.user);
-      profile = await ensureProfile(cred.user);
-      await touchDirectory(cred.user, profile);
-      await A.sendEmailVerification(cred.user);
+      const moduleId = teacher ? '' : invitation.moduleId;
+      if (moduleId) monitor(cred.user, 'start', moduleId);
+      await monitored(cred.user, 'profile', moduleId, async () => {
+        await A.updateProfile(cred.user, {displayName: details.firstName + ' ' + details.lastName});
+        selectAccount(cred.user);
+        profile = await ensureProfile(cred.user);
+        await touchDirectory(cred.user, profile);
+      });
+      await monitored(cred.user, 'send', moduleId, () => A.sendEmailVerification(cred.user));
       notify();
       return cred;
     } finally { registration = null; }
   },
-  async completeRegistration(data, teacher = false) {
+  async completeRegistration(data, teacher = false, invitation = null) {
     if (!user) throw Error('Sign in first.');
-    const details = registrationProfile(data, teacher);
-    await this.saveProfile(user.uid, details); return details;
+    const moduleId = invitation?.kind === 'student' && !teacher ? invitation.moduleId : '';
+    if (moduleId) monitor(user, 'start', moduleId);
+    return monitored(user, 'profile', moduleId, async () => {
+      const details = registrationProfile(data, teacher);
+      await this.saveProfile(user.uid, details); return details;
+    });
   },
   async resetPassword(email) { return A.sendPasswordResetEmail(auth, email); },
-  async resendVerification() { if (user) await A.sendEmailVerification(user); },
+  async resendVerification() {
+    if (user) await monitored(user, 'resend', '', () => A.sendEmailVerification(user));
+  },
   async refreshVerification() {
     if (!user) return;
-    await A.reload(user); await A.getIdToken(user, true);
+    const account = user;
+    await monitored(account, 'refresh', '', async () => {
+      await A.reload(account); await A.getIdToken(account, true);
+    });
+    if (account !== user) return;
     await loadAccount(this,user); if (!presence) trackPresence(this); notify();
     return user.emailVerified;
   },
@@ -479,25 +502,35 @@ export const firebase = {
   },
   async joinModule(id, inviteId = '') {
     if (!user) throw Error('Sign in to join a module.');
+    // Saving a profile also updates existing memberships, without an invitation.
+    const enrolling = inviteId && role !== 'admin' && !managedModuleIds.includes(id);
+    if (enrolling && !user.emailVerified) monitor(user, 'start', id);
     if (!user.emailVerified) throw Error('Verify your sign-in email first, then refresh verification from the account menu.');
-    await A.getIdToken(user, true).catch(() => {});   // the email_verified claim may lag the account flag
-    const m = await this.getModule(id);
-    if (m?.teacherIds.includes(user.uid) || role === 'admin') return;
-    let blogId = m?.blogId;
-    const ref=F.doc(db,'modules',id,'members',user.uid),existing=await getDoc(ref);
-    inviteId=existing.data()?.inviteId || inviteId || '';
-    if(!inviteId)throw Error('An invitation from your instructor is required to join this module.');
-    if(!existing.exists()){
-      const invite=await getDoc(F.doc(db,'moduleInvites',inviteId)).catch(()=>null);
-      if(!invite?.exists() || invite.data().moduleId!==id || invite.data().revoked || invite.data().expiresAt<Date.now())throw Error('This module invitation has expired or is not valid.');
-      blogId = invite.data().blogId;
-    }
-    const details = registrationProfile(profile, ['teacher','instructor'].includes(profile?.registrationKind));
-    const now=Date.now(), joinedAt = existing.data()?.joinedAt || now;
-    const batch = F.writeBatch(db);
-    batch.set(ref, {uid:user.uid, ...details, penName:profile.penName, email:user.email, joinedAt,inviteId,lastSeenAt:now,lastSignInAt:Date.parse(user.metadata?.lastSignInTime || '') || now});
-    if (blogId) batch.set(F.doc(db,'blogs',blogId,'members',user.uid), {uid:user.uid, moduleId:id, joinedAt});
-    await batch.commit();
+    const saveMembership = async () => {
+      await A.getIdToken(user, true).catch(() => {});   // the email_verified claim may lag the account flag
+      const m = await this.getModule(id);
+      if (m?.teacherIds.includes(user.uid) || role === 'admin') return;
+      let blogId = m?.blogId;
+      const ref=F.doc(db,'modules',id,'members',user.uid),existing=await getDoc(ref);
+      inviteId=existing.data()?.inviteId || inviteId || '';
+      if(!inviteId)throw Error('An invitation from your instructor is required to join this module.');
+      if(!existing.exists()){
+        const invite=await getDoc(F.doc(db,'moduleInvites',inviteId)).catch(()=>null);
+        if(!invite?.exists() || invite.data().moduleId!==id || invite.data().revoked || invite.data().expiresAt<Date.now())throw Object.assign(Error('This module invitation has expired or is not valid.'), {code:'invalid-invite'});
+        blogId = invite.data().blogId;
+      }
+      const details = registrationProfile(profile, ['teacher','instructor'].includes(profile?.registrationKind));
+      const now=Date.now(), joinedAt = existing.data()?.joinedAt || now;
+      const batch = F.writeBatch(db);
+      batch.set(ref, {uid:user.uid, ...details, penName:profile.penName, email:user.email, joinedAt,inviteId,lastSeenAt:now,lastSignInAt:Date.parse(user.metadata?.lastSignInTime || '') || now});
+      if (blogId) batch.set(F.doc(db,'blogs',blogId,'members',user.uid), {uid:user.uid, moduleId:id, joinedAt});
+      await batch.commit();
+    };
+    if (enrolling) {
+      const account = user;
+      await monitored(account, 'join', id, saveMembership);
+      monitor(account, 'joined', id);
+    } else await saveMembership();
     notify(); await refreshManaged(this);   // the new module's posts are now within reach
   },
   async resolveRegistrationCode(code) {
@@ -839,6 +872,26 @@ export const firebase = {
     const scopedSessions = sessions.filter(s=>scope.has(s.moduleId));
     report.writing=writingReport(scopedPosts,scopedSessions,modules,report.users,Date.now(),visits.filter(v=>scope.has(v.moduleId) || platformWide));report.sessions=sessionHistoryReport(scopedPosts,scopedSessions,modules,report.users);report.moduleTotals=moduleWritingTotals(report.writing,memberships,modules,report.users);return report;
   },
+  async registrationReport() {
+    if (role !== 'admin' || !user?.emailVerified) throw Error('Admin access required.');
+    const now = Date.now(), limit = 1000;
+    const result = await getDocs(F.query(F.collection(db, 'registrationEvents'),
+      F.where('at', '>=', F.Timestamp.fromMillis(now - WINDOW)), F.orderBy('at','desc'), F.limit(limit + 1)));
+    const events = result.docs.slice(0,limit).map(d => ({...d.data(), at:d.data().at.toMillis()}));
+    const modules = new Map(), directory = new Map();
+    const read = (cache, collection, id) => {
+      if (!cache.has(id)) cache.set(id, getDoc(F.doc(db,collection,id)).then(s => s.data()));
+      return cache.get(id);
+    };
+    const report = await registrationReport(events, async (uid, moduleId) => {
+      const mod = await read(modules,'modules',moduleId);
+      if (!mod || mod.teacherIds?.includes(uid)) return null;
+      if ((await getDoc(F.doc(db,'modules',moduleId,'members',uid))).exists()) return {joined:true};
+      const person = await read(directory,'userDirectory',uid);
+      return {module:mod.code || moduleId, alias:person?.penName, verified:person?.emailVerified};
+    }, now);
+    return {...report, truncated:result.size > limit, now};
+  },
   // ---- the Delete column of the People tables (people.js) ----
   // A student is removed from a module by its staff: the module membership and the blog membership it
   // brought go; the account and its posts stay, and the student writes in the module again only by
@@ -866,7 +919,8 @@ export const firebase = {
     for (const d of posts.docs) if (d.data().status !== 'published') await removePost(d.id);
     const places = [...modules.map(m => F.doc(db, 'modules', m.id, 'members', uid)), ...blogs.map(b => F.doc(db, 'blogs', b.id, 'members', uid))];
     const held = (await Promise.all(places.map(r => getDoc(r).then(s => s.exists() ? r : null).catch(() => null)))).filter(Boolean);   // only rows that exist: a blog member's rule reads the row
-    const refs = [...held, F.doc(db, 'roles', uid), F.doc(db, 'registeredUsers', uid), F.doc(db, 'userDirectory', uid), F.doc(db, 'profiles', uid)];
+    const events = await getDocs(F.query(F.collection(db,'registrationEvents'), F.where('uid','==',uid)));
+    const refs = [...held, ...events.docs.map(d=>d.ref), F.doc(db, 'roles', uid), F.doc(db, 'registeredUsers', uid), F.doc(db, 'userDirectory', uid), F.doc(db, 'profiles', uid)];
     let b = F.writeBatch(db), n = 0;
     for (const r of refs) { b.delete(r); if (++n === 450) { await b.commit(); b = F.writeBatch(db); n = 0; } }
     await b.commit(); notify();

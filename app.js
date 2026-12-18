@@ -1020,7 +1020,7 @@ async function showStorage(el) {
 // ---------- admin area ----------
 // Every admin page is drawn under one head (the title and the tab strip), so the
 // tabs stay in place whichever page is open and every other page is one click away.
-const ADMIN_TABS = [['guide', 'Admin guide'], ['people', 'People'], ['grading', 'AI grading'], ['peer', 'Peer review'], ['feedback', 'Feedback'], ['modules', 'Manage modules'], ['settings', 'Site settings'], ['data', 'Data & backend']];
+const ADMIN_TABS = [['guide', 'Admin guide'], ['people', 'People'], ['registrations', 'Registrations'], ['grading', 'AI grading'], ['peer', 'Peer review'], ['feedback', 'Feedback'], ['modules', 'Manage modules'], ['settings', 'Site settings'], ['data', 'Data & backend']];
 async function admin(tab = 'users', moduleId = '') {
   const u = user();
   if (!u || rank(u.role) < 2) { $app.innerHTML = `<p class="empty">Admin access required.</p>`; return; }
@@ -1030,6 +1030,7 @@ async function admin(tab = 'users', moduleId = '') {
   $app.innerHTML = `<div class="area-head"><h1 class="page-title">Admin area</h1><p class="page-sub">Everything an instructor can do, plus roles, site settings and the backend.</p>
     <nav class="tabs" aria-label="Admin area">${ADMIN_TABS.map(([id, label]) => `<a href="/admin/${id}" class="${open === id ? 'active' : ''}">${label}</a>`).join('')}</nav></div><div class="area-body"></div>`;
   const area = $app.querySelector('.area-body');
+  if (open === 'registrations') return (await import('./registrations.js')).renderRegistrations(area);
   if (open === 'people') {
     // One page for people: everyone who has signed in (with their role), the invitation
     // form, every invitation with who sent it, and the writing-time records.

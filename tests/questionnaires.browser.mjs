@@ -144,12 +144,31 @@ try {
   await find('#accept-invite').waitFor();
   await find('#accept-invite').click();
   await find('main .auth-msg').filter({hasText:'Verify'}).waitFor();
+  // A refresh while still waiting is normal. Fail one resend, then let the
+  // student verify with the original email. All traffic stays on the emulators.
+  await find('#refresh-verification').evaluate(el=>el.click());
+  await find('#toast').filter({hasText:'Open the verification link'}).waitFor();
+  const resendUrl = /accounts:sendOobCode/;
+  await page.route(resendUrl,r=>r.fulfill({status:400,contentType:'application/json',
+    headers:{'Access-Control-Allow-Origin':'*'},json:{error:{message:'TOO_MANY_ATTEMPTS_TRY_LATER'}}}));
+  const failed = page.waitForResponse(resendUrl);
+  await find('#resend-verification').evaluate(el=>el.click());
+  assert.equal((await failed).status(),400);
+  await page.unroute(resendUrl);
   const verification = await fetch('http://'+authHost+'/emulator/v1/projects/'+projectId+'/oobCodes').then(r=>r.json());
   const code = verification.oobCodes.find(c=>c.email==='student@example.org').oobCode;
   const verified=await fetch('http://'+authHost+'/identitytoolkit.googleapis.com/v1/accounts:update?key=demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({oobCode:code})});
   assert.ok(verified.ok);
   await find('#refresh-verification').evaluate(el=>el.click());
   await find('#refresh-verification').waitFor({state:'detached'});
+  // An invitation can be retired while its page is open. The failed join
+  // remains in history after the student successfully retries.
+  const inviteId=(await db.doc('registrationCodes/dublin').get()).data().inviteId;
+  const inviteRef=db.doc('moduleInvites/'+inviteId);
+  await inviteRef.update({revoked:true});
+  await find('#accept-invite').click();
+  await find('main .auth-msg').filter({hasText:'expired or is not valid'}).waitFor();
+  await inviteRef.update({revoked:false});
   await find('#accept-invite').click();
   await find('#blog-write a').waitFor();
   assert.deepEqual(profileCommits,[200],'Registration should create the profile in one successful commit');
@@ -158,6 +177,12 @@ try {
   assert.equal(registered.contactEmail,account.email);
   assert.equal(registered.studentId,'00123');
   assert.equal(registered.firstName,'Anna');
+  const events=db.collection('registrationEvents');
+  const checkpoints=(await events.where('uid','==',account.uid).get()).docs.map(doc=>doc.data());
+  assert.ok(checkpoints.some(row=>row.stage==='start' && row.moduleId==='bmgt101'));
+  assert.ok(checkpoints.some(row=>row.stage==='joined' && row.moduleId==='bmgt101'));
+  assert.deepEqual(checkpoints.filter(row=>row.reason).map(row=>[row.stage,row.reason]).sort(),[['join','invalid'],['resend','throttled']]);
+  for (const row of checkpoints) assert.deepEqual(Object.keys(row).sort(),['at','moduleId','reason','stage','uid']);
   console.log('PASS one profile commit, saved student details, verification and enrolment');
   const [writer]=await Promise.all([page.waitForEvent('popup'),find('#blog-write a').click()]);
   page=writer;
@@ -272,6 +297,24 @@ try {
   await count(2);
   console.log('PASS instructor report, filtered Excel, retained responses on disable');
   if (process.env.QA_QUESTIONNAIRES) await testCanvasForms(teacher,writer);
+  page=student;
+  await go('/admin/registrations');
+  await find('main').filter({hasText:'Admin access required'}).waitFor();
+  page=teacher;
+  await db.doc('roles/teacher').set({role:'admin'});
+  const pending=await events.add({at:new Date(Date.now()-25*3600000),uid:'demo-pending',moduleId:'bmgt101',stage:'start',reason:''});
+  await db.doc('userDirectory/demo-pending').set({emailVerified:false,penName:'demo-alias-123'});
+  await go('/admin/registrations');
+  await find('.registration-report').filter({hasText:'Resend verification email'}).waitFor();
+  assert.deepEqual(await find('.registration-report .stat b').allTextContents(),['1','1','1','0']);
+  await find('.registration-report tr').filter({hasText:'demo-alias-123'}).filter({hasText:'Verify email'}).waitFor();
+  await page.setViewportSize(mobile);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.screenshot({path:output+'registration-report.png',fullPage:true});
+  await pending.delete();
+  await find('.area-body button').filter({hasText:'Refresh'}).click();
+  await find('.registration-report').filter({hasText:'No outstanding enrolments'}).waitFor();
+  console.log('PASS failed resend, verification, failed and resolved enrolment, admin access and overdue queue');
   assert.deepEqual(errors,[]);
 } catch (error) {
   console.error('At',page?.url(), (await page?.locator('body').innerText()).slice(-900),errors);

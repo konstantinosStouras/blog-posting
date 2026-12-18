@@ -1,6 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registrationProfile, shareProfileRequests} from '../registration.js';
+import {DAY, WINDOW, recordRegistration, registrationReport} from '../registration-monitor.js';
+
+test('monitoring reports only fixed categories and never waits on the write', async () => {
+  const rows = [], pending = new Promise(() => {});
+  const write = row => { rows.push(row); return pending; };
+  const error = {code:'auth/too-many-requests',message:'private@example.org',credential:'secret'};
+  assert.equal(recordRegistration(write,'account','send','one',error), undefined);
+  recordRegistration(write,'account','refresh','',{code:'private@example.org'});
+  recordRegistration(write,null,'profile','one',error);
+  assert.deepEqual(rows,[
+    {uid:'account',stage:'send',moduleId:'one',reason:'throttled'},
+    {uid:'account',stage:'refresh',moduleId:'',reason:'other'}
+  ]);
+});
+
+test('only outstanding student attempts count, per module, with a 24-hour grace period', async () => {
+  const now = 40 * DAY;
+  const event = (moduleId, stage, age) => ({uid:'a', moduleId, stage, at:now-age});
+  const report = await registrationReport([
+    event('one','start',100),event('one','send',200),event('one','start',DAY),
+    event('two','join',DAY-1),event('','refresh',50),event('','resend',20),
+    event('three','start',2*DAY),event('three','joined',DAY),
+    event('four','start',3*DAY),event('old','profile',WINDOW+1),
+    event('','profile',100),event('removed','start',DAY)
+  ], async (uid,id) => {
+    assert.ok(['one','two','four','removed'].includes(id));
+    return id==='removed' ? null : {joined:id==='four',verified:id==='two'};
+  }, now);
+  assert.deepEqual(report.waiting.map(r=>[r.moduleId,r.overdue,r.verified]),[['one',true,false],['two',false,true]]);
+  assert.equal(report.incomplete,1);
+  assert.equal(report.verification,3);
+  assert.deepEqual(report.failures.map(e=>e.stage),['resend','refresh','profile','send','join']);
+});
+
+test('a later attempt can reopen enrolment, and an unavailable roster is never reported as empty', async () => {
+  const events=['start','joined','start'].map((stage,at)=>({uid:'a',moduleId:'one',stage,at}));
+  const report=await registrationReport(events,async()=>({verified:true}),DAY);
+  assert.equal(report.waiting[0].at,2);
+  assert.equal(report.incomplete,0);
+  await assert.rejects(registrationReport(events,async()=>{throw Error('offline');},DAY),/offline/);
+});
 
 test('registration and the auth listener share one request only while it is pending', async () => {
   let calls = 0;
